@@ -31,7 +31,7 @@
 </head>
 <body>
 <main>
-<p class="eyebrow">Proposal v2 · awaiting your tweaks</p>
+<p class="eyebrow">Proposal v5 · awaiting your tweaks</p>
 <h1>dollhouses-and-dragons</h1>
 <p class="sub">29 December 2026. You approved v1 of this summary and chose a private repository. v2 adds the plan review's fixes and your friend's ideas (rows marked new). Nothing is built yet.</p>
 
@@ -58,7 +58,7 @@ project that copies those parts.
   <g font-size="14">
     <rect class="bx" x="20" y="30" width="170" height="60" rx="8"/><text x="105" y="56" text-anchor="middle" font-weight="600">Whisper hears</text><text x="105" y="76" text-anchor="middle" font-size="12">live transcript</text>
     <rect class="bx" x="20" y="190" width="170" height="60" rx="8"/><text x="105" y="216" text-anchor="middle" font-weight="600">You type or steer</text><text x="105" y="236" text-anchor="middle" font-size="12">scene, seed, notes</text>
-    <rect class="bxa" x="245" y="30" width="200" height="60" rx="8"/><text x="345" y="56" text-anchor="middle" font-weight="600">Suggestions</text><text x="345" y="76" text-anchor="middle" font-size="12">1 every 10 s, gone after 2 min</text>
+    <rect class="bxa" x="245" y="30" width="200" height="60" rx="8"/><text x="345" y="56" text-anchor="middle" font-weight="600">Suggestions</text><text x="345" y="76" text-anchor="middle" font-size="12">1 every 15 s, gone after 2 min</text>
     <rect class="bxa" x="245" y="190" width="200" height="60" rx="8"/><text x="345" y="216" text-anchor="middle" font-weight="600">Pictures</text><text x="345" y="236" text-anchor="middle" font-size="12">about 1 a minute, in background</text>
     <rect class="bxc" x="500" y="100" width="170" height="80" rx="10" stroke-width="2"/><text x="585" y="133" text-anchor="middle" font-weight="700">You approve</text><text x="585" y="153" text-anchor="middle" font-size="12">the only way anything</text><text x="585" y="168" text-anchor="middle" font-size="12">reaches a child screen</text>
     <rect class="bxb" x="725" y="30" width="195" height="60" rx="8"/><text x="822" y="56" text-anchor="middle" font-weight="600">Child screens</text><text x="822" y="76" text-anchor="middle" font-size="12">picture, action buttons</text>
@@ -84,11 +84,13 @@ project that copies those parts.
 <tr><td>5</td><td>Play loop by hand</td><td>Type a scene, push action buttons to everyone or one child, see picks. <strong>Playable by typing from here.</strong></td></tr>
 <tr><td>6</td><td>Picture maker and approval</td><td>Ask for a scene picture, approve it, see it on the child screens</td></tr>
 <tr><td>7</td><td>Avatars and the picture timer</td><td>Approve avatars; scene pictures arrive on their own</td></tr>
-<tr><td>8</td><td>Whisper</td><td>See the live transcript</td></tr>
+<tr><td>8</td><td>Whisper</td><td>See the live transcript; pause the microphone with one switch</td></tr>
 <tr><td>9</td><td>Suggestion engine</td><td>(works behind the scenes)</td></tr>
 <tr><td>10</td><td>Suggestion strip and steering box</td><td>Approve suggestions as they scroll by; type a note to steer</td></tr>
 <tr><td>11</td><td>End of session and next session</td><td>End, see the summary, continue in a new session</td></tr>
 <tr><td>12</td><td>Launcher and a real end-to-end check</td><td>Start with <code>powershell -File scripts\launch.ps1</code></td></tr>
+<tr class="new"><td>13</td><td>Turns</td><td>Run an encounter: whose turn it is shows on every screen; quick actions; Next and End</td></tr>
+<tr class="new"><td>14</td><td>Picture shelf and pre-generation</td><td>Show a kept picture at once; type a list of places before a session and have their pictures ready</td></tr>
 <tr><td>M1</td><td>15-minute run with a recorded transcript, plus a second device on your network</td><td>I run the first part; you try one tablet</td></tr>
 <tr><td>M2</td><td>Play with the children</td><td>The real test</td></tr>
 </table>
@@ -97,7 +99,7 @@ project that copies those parts.
 <table>
 <tr><th>Idea</th><th>Where it goes</th><th>When</th></tr>
 <tr class="new"><td><strong>Dungeon maker</strong>: setting, terrain, who lives there, difficulty, creature</td><td>An optional "adventure seed" you fill in when you start a session. It is shown on your Play page and given to the suggestion engine every time, so suggestions fit the place.</td><td>v0 (step 4, used in step 9)</td></tr>
-<tr class="new"><td><strong>Battle handler</strong>: turns, actions, quick action, update state</td><td>"Encounter mode": a turn order over the children, action buttons for the child whose turn it is, a quick action each turn. v0 already lets you aim action buttons at one child, so turns can be run by hand.</td><td>First phase after you play; the hook is in v0 (step 5)</td></tr>
+<tr class="new"><td><strong>Battle handler</strong>: turns, actions, quick action, update state</td><td>"Encounter mode": a turn order over the children, action buttons for the child whose turn it is, a quick action each turn. v0 already lets you aim action buttons at one child, so turns can be run by hand.</td><td><strong>v0 (new step 13)</strong>: turn order, a "Your turn" banner on the child screens, quick actions, Next and End</td></tr>
 <tr class="new"><td><strong>Creature interaction</strong>: damage kinds, reaction, effects</td><td>Part of encounter mode: each action carries a kind (slash, fireball), the creature reacts, and effects stick to creatures and characters. In v0 you type the outcome in your own words.</td><td>First phase after you play</td></tr>
 </table>
 <p>Reason for the split: turns and damage need rules, and the right rules for very young children are easier to choose after one real session.</p>
@@ -117,20 +119,24 @@ project that copies those parts.
 <tr><td class="id">P10</td><td>Reuse toybox where useful</td></tr>
 <tr><td class="id">P11</td><td>Plan and build in this window</td></tr>
 <tr><td class="id">P12</td><td>Private GitHub repository now; public after first play and a name check</td></tr>
-<tr class="new"><td class="id">P13</td><td>Friend's ideas: adventure seed in v0; encounter mode after first play (my placement; say if you want turns sooner)</td></tr>
+<tr class="new"><td class="id">P13</td><td>Friend's ideas: adventure seed and turns with quick actions in v0; damage kinds, reactions and effects after first play</td></tr>
+<tr class="new"><td class="id">P15</td><td>Picture shelf: reuse approved pictures at once, and pre-generate pictures for a session</td></tr>
+<tr class="new"><td class="id">P16</td><td>Microphone pause switch on your page</td></tr>
+<tr class="new"><td class="id">P17</td><td>Storybook page at session end: later, not in this plan</td></tr>
+<tr class="new"><td class="id">P14</td><td>You can change the model for each text task yourself on the settings panel (for example suggestions from Haiku to Sonnet); it applies at once</td></tr>
 </table>
 
 <h2 id="d">My defaults</h2>
 <table>
 <tr><th>ID</th><th>What</th><th>Why</th><th>Tweak</th></tr>
 <tr><td class="id">D1</td><td>New project that copies toybox parts; not a fork</td><td>Most of toybox is not useful here</td><td>None recommended: forking means deleting most of it</td></tr>
-<tr><td class="id">D2</td><td>Pictures through the Codex tool, text through the Claude tool</td><td>Both proven today on your subscriptions</td><td>Add a paid faster picture service later</td></tr>
+<tr class="new"><td class="id">D2</td><td>Changed by you: pictures through Codex; text through Claude or Codex, chosen per task on a settings panel. My suggested start: Claude Haiku for suggestions, Claude Sonnet for the end-of-session summary</td><td>Suggestions run often, so fast and cheap; the summary runs once and becomes the next session's memory, so quality</td><td>Switch any task to another model on the settings panel</td></tr>
 <tr><td class="id">D3</td><td>Game saved as folders with one running log file per session</td><td>Easy to look at, summarize and continue</td><td>None recommended: this is what you asked for</td></tr>
 <tr><td class="id">D4</td><td>Child devices join with a 4-digit code</td><td>They never need your PIN</td><td>Longer code, or a QR code later</td></tr>
 <tr><td class="id">D5</td><td>If the children pick different actions, you decide</td><td>Keeps you as the storyteller</td><td>Majority, or first pick wins</td></tr>
-<tr><td class="id">D6</td><td>Buttons read aloud; first tap reads, second tap picks</td><td>One child cannot read yet</td><td>Single tap picks</td></tr>
+<tr class="new"><td class="id">D6</td><td>Changed by you: one tap picks; a "?" button beside each choice reads it aloud</td><td>It worked well in toybox</td><td>None</td></tr>
 <tr><td class="id">D7</td><td>No new picture while nothing has changed; two in the making at most</td><td>Saves your subscription allowance</td><td>Always every minute</td></tr>
-<tr><td class="id">D8</td><td>One suggestion request about every 40 seconds</td><td>Feeds one card every 10 seconds</td><td>Faster or slower</td></tr>
+<tr class="new"><td class="id">D8</td><td>Changed by you: slower. One suggestion request a minute and one card every 15 seconds by default; a settings panel lets you slow or pause it during play, with a floor of 30 seconds between requests. No request is made when nothing new has happened</td><td>Saves subscription allowance</td><td>Adjust on the settings panel</td></tr>
 <tr><td class="id">D9</td><td>At session end keep approved pictures, delete the rest</td><td>You said only some are saved</td><td>Let you star the ones to keep</td></tr>
 <tr><td class="id">D10</td><td>Code says "Child A" and "Child B"; game folders never uploaded</td><td>The project will be public</td><td>None recommended</td></tr>
 <tr class="new"><td class="id">D11</td><td>Changed: one network address, port 8420, for everything; children open <code>http://&lt;your computer&gt;:8420/child</code></td><td>The review found the first design left the PIN setup open to any device on the home network</td><td>None recommended</td></tr>
