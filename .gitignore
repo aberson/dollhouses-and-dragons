@@ -1,0 +1,14 @@
+data/
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+frontend/dist/
+.env
+*.png
+!frontend/public/**/*.png
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+docs/plan-init/
+*.jpg

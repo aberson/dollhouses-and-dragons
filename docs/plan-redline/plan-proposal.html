@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>dollhouses-and-dragons — proposal</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#1f2430; --mute:#5b6475; --line:#d9dee8; --bg:#fbfaf7; --card:#ffffff; --a:#6b4fbb; --a-bg:#f1eefb; --b:#1f8a70; --b-bg:#e6f5f0; --c:#c2571a; --c-bg:#fdeee3; --code:#f0f1f5; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#e8eaf0; --mute:#a3abba; --line:#3a4050; --bg:#16181d; --card:#1f232b; --a:#b9a5f5; --a-bg:#2a2540; --b:#62d1b3; --b-bg:#17332c; --c:#f0a070; --c-bg:#3a2619; --code:#2a2f3a; } }
+  :root[data-theme=light] { --ink:#1f2430; --mute:#5b6475; --line:#d9dee8; --bg:#fbfaf7; --card:#ffffff; --a:#6b4fbb; --a-bg:#f1eefb; --b:#1f8a70; --b-bg:#e6f5f0; --c:#c2571a; --c-bg:#fdeee3; --code:#f0f1f5; }
+  :root[data-theme=dark] { --ink:#e8eaf0; --mute:#a3abba; --line:#3a4050; --bg:#16181d; --card:#1f232b; --a:#b9a5f5; --a-bg:#2a2540; --b:#62d1b3; --b-bg:#17332c; --c:#f0a070; --c-bg:#3a2619; --code:#2a2f3a; }
+  body { font: 16px/1.55 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); margin: 0; }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 24px 64px; }
+  .eyebrow { color: var(--c); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; font-size: 13px; margin: 0; }
+  h1 { font-size: 30px; margin: 4px 0; }
+  h2 { font-size: 21px; margin: 36px 0 10px; border-bottom: 2px solid var(--line); padding-bottom: 6px; }
+  .sub { color: var(--mute); margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 20px; margin: 14px 0; }
+  table { border-collapse: collapse; width: 100%; background: var(--card); }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--a-bg); }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 14px; }
+  .id { font-weight: 700; white-space: nowrap; color: var(--a); }
+  .new { background: var(--b-bg); }
+  svg { width: 100%; height: auto; }
+  svg text { font-family: system-ui, "Segoe UI", sans-serif; fill: var(--ink); }
+  .bx { fill: var(--card); stroke: var(--mute); } .bxa { fill: var(--a-bg); stroke: var(--a); } .bxb { fill: var(--b-bg); stroke: var(--b); } .bxc { fill: var(--c-bg); stroke: var(--c); }
+  .ln { stroke: var(--mute); stroke-width: 2; fill: none; }
+  @media print { .card, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<p class="eyebrow">Proposal v2 · awaiting your tweaks</p>
+<h1>dollhouses-and-dragons</h1>
+<p class="sub">29 December 2026. You approved v1 of this summary and chose a private repository. v2 adds the plan review's fixes and your friend's ideas (rows marked new). Nothing is built yet.</p>
+
+<h2 id="heard">What I heard</h2>
+<div class="card">
+A very loose Dungeons and Dragons for your two children. Your computer runs the game and listens with whisper; the
+children's devices show their avatar and character name, the scene picture and action buttons. An AI offers suggestions
+that scroll by; you approve what you like, and nothing reaches a child screen without your approval. Play is saved as
+campaigns made of sessions, and the next session continues the story. Build it quickly from toybox parts and improve it
+by playing.
+</div>
+
+<h2 id="shape">Why this shape</h2>
+<div class="card">
+Both AI parts were tested today on your subscriptions with no API key: a picture takes about 44 seconds (so pictures are
+made in the background and wait for your approval) and four story suggestions take about 8 seconds (so one request feeds
+40 seconds of suggestions). About 5 to 6 thousand lines of toybox are worth copying; the rest is not, so this is a new
+project that copies those parts.
+</div>
+
+<div class="card">
+<svg viewBox="0 0 940 300" role="img" aria-label="The play loop">
+  <defs><marker id="ar" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#8a92a3"/></marker></defs>
+  <g font-size="14">
+    <rect class="bx" x="20" y="30" width="170" height="60" rx="8"/><text x="105" y="56" text-anchor="middle" font-weight="600">Whisper hears</text><text x="105" y="76" text-anchor="middle" font-size="12">live transcript</text>
+    <rect class="bx" x="20" y="190" width="170" height="60" rx="8"/><text x="105" y="216" text-anchor="middle" font-weight="600">You type or steer</text><text x="105" y="236" text-anchor="middle" font-size="12">scene, seed, notes</text>
+    <rect class="bxa" x="245" y="30" width="200" height="60" rx="8"/><text x="345" y="56" text-anchor="middle" font-weight="600">Suggestions</text><text x="345" y="76" text-anchor="middle" font-size="12">1 every 10 s, gone after 2 min</text>
+    <rect class="bxa" x="245" y="190" width="200" height="60" rx="8"/><text x="345" y="216" text-anchor="middle" font-weight="600">Pictures</text><text x="345" y="236" text-anchor="middle" font-size="12">about 1 a minute, in background</text>
+    <rect class="bxc" x="500" y="100" width="170" height="80" rx="10" stroke-width="2"/><text x="585" y="133" text-anchor="middle" font-weight="700">You approve</text><text x="585" y="153" text-anchor="middle" font-size="12">the only way anything</text><text x="585" y="168" text-anchor="middle" font-size="12">reaches a child screen</text>
+    <rect class="bxb" x="725" y="30" width="195" height="60" rx="8"/><text x="822" y="56" text-anchor="middle" font-weight="600">Child screens</text><text x="822" y="76" text-anchor="middle" font-size="12">picture, action buttons</text>
+    <rect class="bxb" x="725" y="190" width="195" height="60" rx="8"/><text x="822" y="216" text-anchor="middle" font-weight="600">Children pick</text><text x="822" y="236" text-anchor="middle" font-size="12">you see each pick, you decide</text>
+    <g class="ln" marker-end="url(#ar)">
+      <line x1="190" y1="60" x2="243" y2="60"/><path d="M190,212 C220,212 215,70 243,68"/><line x1="190" y1="225" x2="243" y2="225"/>
+      <path d="M445,60 C475,60 470,125 498,128"/><path d="M445,220 C475,220 470,158 498,155"/>
+      <path d="M670,128 C700,125 695,60 723,60"/><line x1="822" y1="90" x2="822" y2="188"/>
+      <path d="M725,245 C560,290 300,290 195,245"/>
+    </g>
+    <text x="460" y="292" text-anchor="middle" font-size="12">picks and outcomes feed the story</text>
+  </g>
+</svg>
+</div>
+
+<h2 id="timeline">Build timeline</h2>
+<table>
+<tr><th>#</th><th>Step</th><th>Afterwards you can</th></tr>
+<tr><td>1</td><td>Project skeleton, campaign and session folders</td><td>Create "Adventure 1" and "Session 1" and see the folders</td></tr>
+<tr><td>2</td><td>PIN and sign-in; one guarded network address</td><td>Sign in on your page</td></tr>
+<tr><td>3</td><td>Pairing and live connection</td><td>Pair a child device with a 4-digit code</td></tr>
+<tr><td>4</td><td>Setup (with adventure seed), lobby, child screen shell</td><td>Add players and see names on the child screens</td></tr>
+<tr><td>5</td><td>Play loop by hand</td><td>Type a scene, push action buttons to everyone or one child, see picks. <strong>Playable by typing from here.</strong></td></tr>
+<tr><td>6</td><td>Picture maker and approval</td><td>Ask for a scene picture, approve it, see it on the child screens</td></tr>
+<tr><td>7</td><td>Avatars and the picture timer</td><td>Approve avatars; scene pictures arrive on their own</td></tr>
+<tr><td>8</td><td>Whisper</td><td>See the live transcript</td></tr>
+<tr><td>9</td><td>Suggestion engine</td><td>(works behind the scenes)</td></tr>
+<tr><td>10</td><td>Suggestion strip and steering box</td><td>Approve suggestions as they scroll by; type a note to steer</td></tr>
+<tr><td>11</td><td>End of session and next session</td><td>End, see the summary, continue in a new session</td></tr>
+<tr><td>12</td><td>Launcher and a real end-to-end check</td><td>Start with <code>powershell -File scripts\launch.ps1</code></td></tr>
+<tr><td>M1</td><td>15-minute run with a recorded transcript, plus a second device on your network</td><td>I run the first part; you try one tablet</td></tr>
+<tr><td>M2</td><td>Play with the children</td><td>The real test</td></tr>
+</table>
+
+<h2 id="friend">Your friend's ideas</h2>
+<table>
+<tr><th>Idea</th><th>Where it goes</th><th>When</th></tr>
+<tr class="new"><td><strong>Dungeon maker</strong>: setting, terrain, who lives there, difficulty, creature</td><td>An optional "adventure seed" you fill in when you start a session. It is shown on your Play page and given to the suggestion engine every time, so suggestions fit the place.</td><td>v0 (step 4, used in step 9)</td></tr>
+<tr class="new"><td><strong>Battle handler</strong>: turns, actions, quick action, update state</td><td>"Encounter mode": a turn order over the children, action buttons for the child whose turn it is, a quick action each turn. v0 already lets you aim action buttons at one child, so turns can be run by hand.</td><td>First phase after you play; the hook is in v0 (step 5)</td></tr>
+<tr class="new"><td><strong>Creature interaction</strong>: damage kinds, reaction, effects</td><td>Part of encounter mode: each action carries a kind (slash, fireball), the creature reacts, and effects stick to creatures and characters. In v0 you type the outcome in your own words.</td><td>First phase after you play</td></tr>
+</table>
+<p>Reason for the split: turns and damage need rules, and the right rules for very young children are easier to choose after one real session.</p>
+
+<h2 id="p">Your choices</h2>
+<table>
+<tr><th>ID</th><th>Choice</th></tr>
+<tr><td class="id">P1</td><td>Loose kid D&amp;D facilitator; parent host and child devices, like toybox</td></tr>
+<tr><td class="id">P2</td><td>Campaign folders holding Session folders</td></tr>
+<tr><td class="id">P3</td><td>Whisper runs on the parent device</td></tr>
+<tr><td class="id">P4</td><td>Child view chosen per session: one device per child, or one shared screen</td></tr>
+<tr><td class="id">P5</td><td>Pictures through the OpenAI subscription; speed over quality</td></tr>
+<tr><td class="id">P6</td><td>v0 is a thin full loop; some things may wait</td></tr>
+<tr><td class="id">P7</td><td>Not public until after the first play session</td></tr>
+<tr><td class="id">P8</td><td>Suggestions about one every 10 seconds, gone after 2 minutes</td></tr>
+<tr><td class="id">P9</td><td>Scene picture about every 60 seconds (a setting), approved by you</td></tr>
+<tr><td class="id">P10</td><td>Reuse toybox where useful</td></tr>
+<tr><td class="id">P11</td><td>Plan and build in this window</td></tr>
+<tr><td class="id">P12</td><td>Private GitHub repository now; public after first play and a name check</td></tr>
+<tr class="new"><td class="id">P13</td><td>Friend's ideas: adventure seed in v0; encounter mode after first play (my placement; say if you want turns sooner)</td></tr>
+</table>
+
+<h2 id="d">My defaults</h2>
+<table>
+<tr><th>ID</th><th>What</th><th>Why</th><th>Tweak</th></tr>
+<tr><td class="id">D1</td><td>New project that copies toybox parts; not a fork</td><td>Most of toybox is not useful here</td><td>None recommended: forking means deleting most of it</td></tr>
+<tr><td class="id">D2</td><td>Pictures through the Codex tool, text through the Claude tool</td><td>Both proven today on your subscriptions</td><td>Add a paid faster picture service later</td></tr>
+<tr><td class="id">D3</td><td>Game saved as folders with one running log file per session</td><td>Easy to look at, summarize and continue</td><td>None recommended: this is what you asked for</td></tr>
+<tr><td class="id">D4</td><td>Child devices join with a 4-digit code</td><td>They never need your PIN</td><td>Longer code, or a QR code later</td></tr>
+<tr><td class="id">D5</td><td>If the children pick different actions, you decide</td><td>Keeps you as the storyteller</td><td>Majority, or first pick wins</td></tr>
+<tr><td class="id">D6</td><td>Buttons read aloud; first tap reads, second tap picks</td><td>One child cannot read yet</td><td>Single tap picks</td></tr>
+<tr><td class="id">D7</td><td>No new picture while nothing has changed; two in the making at most</td><td>Saves your subscription allowance</td><td>Always every minute</td></tr>
+<tr><td class="id">D8</td><td>One suggestion request about every 40 seconds</td><td>Feeds one card every 10 seconds</td><td>Faster or slower</td></tr>
+<tr><td class="id">D9</td><td>At session end keep approved pictures, delete the rest</td><td>You said only some are saved</td><td>Let you star the ones to keep</td></tr>
+<tr><td class="id">D10</td><td>Code says "Child A" and "Child B"; game folders never uploaded</td><td>The project will be public</td><td>None recommended</td></tr>
+<tr class="new"><td class="id">D11</td><td>Changed: one network address, port 8420, for everything; children open <code>http://&lt;your computer&gt;:8420/child</code></td><td>The review found the first design left the PIN setup open to any device on the home network</td><td>None recommended</td></tr>
+<tr><td class="id">D12</td><td>Waiting until after first play: web-search avatars, pictures on buttons, noticing a stopping point, reusing old scene pictures, a fuller steering terminal</td><td>Keeps v0 thin</td><td>Pull any one forward</td></tr>
+<tr class="new"><td class="id">D13</td><td>The AI tools run boxed in: no tools of their own, an empty folder, stopped fully if they hang</td><td>Whatever is said in the room ends up in their instructions</td><td>None recommended</td></tr>
+<tr class="new"><td class="id">D14</td><td>PIN can be set only on your computer; wrong pairing codes lock out</td><td>Review finding</td><td>None recommended</td></tr>
+<tr class="new"><td class="id">D15</td><td>One session open at a time; child devices are signed out when it ends</td><td>Simpler and safer</td><td>Keep devices paired across sessions</td></tr>
+<tr class="new"><td class="id">D16</td><td>Pictures are shrunk before saving (about 3 MB down to a few hundred KB)</td><td>Faster on tablets, smaller folders</td><td>Keep originals too</td></tr>
+<tr class="new"><td class="id">D17</td><td>Twelve build steps, not nine; a second-device check added before the children play</td><td>Review: three steps were too big, and the home network path was otherwise first tried with the children present</td><td>None recommended</td></tr>
+<tr class="new"><td class="id">D18</td><td>Action buttons can be aimed at one child</td><td>The hook for turns</td><td>None recommended</td></tr>
+</table>
+
+<h2 id="not">Not in v0</h2>
+<div class="card">Encounter mode (turns, damage kinds, reactions, effects); avatars from a web search; small pictures on action buttons;
+noticing a natural stopping point; reusing old scene pictures; a fuller steering terminal; dice; anything hosted on the internet.</div>
+
+<h2 id="risks">Risks</h2>
+<table>
+<tr><th>Risk</th><th>What the plan does</th></tr>
+<tr><td>Pictures lag the story by about a minute</td><td>Background making, a "picture now" button, room for a faster service later</td></tr>
+<tr><td>The picture tool may refuse or change well-known game characters</td><td>Describe the look, or give a reference picture; redo button</td></tr>
+<tr><td>Whisper hears small children poorly</td><td>Everything can be typed; your notes guide suggestions</td></tr>
+<tr><td>A long session could reach a subscription limit</td><td>Requests are paced; if one fails you get a notice and keep playing by hand</td></tr>
+<tr><td>What is said in the room is sent to Claude, and scene descriptions to OpenAI, under your accounts</td><td>Stated in the README; nothing is stored anywhere but your computer and those services</td></tr>
+<tr><td>Windows may block the children's devices at first</td><td>Windows asks you once; the second-device check catches it before the children play</td></tr>
+</table>
+
+<h2 id="feedback">How to change anything</h2>
+<div class="card">
+Reply with the ID and the change, for example: <code>D5 -> majority wins</code> or <code>P13 -> turns in v0</code>.
+Anything you do not mention goes ahead as written.<br>
+Sources: <code>plan.md</code> (the plan; this page is only a view of it) and
+<code>docs\plan-init\plan-review-findings.md</code> (the review).
+</div>
+</main>
+</body>
+</html>
