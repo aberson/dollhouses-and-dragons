@@ -12,3 +12,5 @@ frontend/dist/
 .ruff_cache/
 docs/plan-init/
 *.jpg
+.build-step/
+.review-deep/

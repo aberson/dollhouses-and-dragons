@@ -38,7 +38,7 @@ Proposal: docs/plan-redline/plan-proposal.html
 | Realtime | WebSocket envelope + in-process pub/sub | Copied from toybox (`ws/`, `core/pubsub.py`) |
 | Frontend | Node 20 or later, Vite 5, React 18, TypeScript 5, Zustand 4; routes `/parent` and `/child` | Same as toybox (`frontend/package.json`: react ^18.3.1, vite ^5.4.0, zustand ^4.5.0, vitest ^1.6.0) |
 | Speech to text | `sounddevice` host microphone, Silero VAD on `onnxruntime`, `faster-whisper` model `small` (CUDA, CPU fallback) | Copied from toybox `audio/` (deps there: sounddevice>=0.5.5, onnxruntime>=1.25.1, faster-whisper>=1.2.1, numpy>=2.4.4) |
-| Text AI | `claude -p` (Claude Code CLI, the operator's subscription) behind a `TextProvider` interface | Spiked 2026-12-29: 4 well-formed JSON suggestions in 8 s |
+| Text AI | A `TextProvider` interface with two adapters: `claude -p` (Claude Code CLI) and `codex exec` (Codex CLI), both on the operator's subscriptions. Provider and model are chosen per task on the settings page (section 4, Settings) | Spiked 2026-12-29 with Claude Haiku: 4 well-formed JSON suggestions in 8 s. The Codex text path is proven in Step 9 |
 | Image AI | `codex exec` (Codex CLI image tool, the operator's OpenAI subscription) behind an `ImageProvider` interface | Spiked 2026-12-29: one storybook picture in 44 s, exit 0, no API key |
 | Game data | Folders and JSON Lines files under `data/campaigns/` | Operator asked for campaign and session folders; easy to inspect and prune |
 | Auth data | SQLite file `data/app.db` (PIN hash, device tokens, pairing codes) | Lets toybox `core/auth.py`, `core/pin.py` copy with little change |
@@ -117,13 +117,17 @@ Event types and their `data`:
 | `npc_removed`, `enemy_removed` | `{name}` |
 | `suggestion_offered` | `{suggestion: {kind, title, detail, choices?, seat?}}` |
 | `suggestion_approved` | `{suggestion_id}` (the engine then appends the matching state event) |
-| `action_set_shown` | `{prompt, choices: [str], for_seat?}` (2 to 4 choices; `for_seat` limits the buttons to one seat, which is the hook for turns later) |
+| `action_set_shown` | `{prompt, choices: [str], for_seat?, quick?}` (2 to 4 choices; `for_seat` limits the buttons to one seat; `quick: true` marks a quick action, which does not end the turn) |
 | `action_picked` | `{action_set_id, seat, choice_index}` (`seat` is `party` on a shared screen) |
 | `action_resolved` | `{action_set_id, outcome}` |
 | `image_requested` | `{job_id, purpose: "scene"\|"avatar", seat?, prompt}` |
 | `image_ready` | `{job_id, image_id}` |
 | `image_failed` | `{job_id, reason}` |
 | `image_approved`, `image_rejected` | `{image_id}` |
+| `encounter_started` | `{order: [{kind: "seat"\|"enemy", id}]}` (seat ids and enemy names, in turn order; added in Step 13) |
+| `turn_advanced` | `{index}` (position in `order`; wraps to 0) |
+| `encounter_ended` | `{}` |
+| `shelf_image_shown` | `{shelf_id}` (a parent action, so it is its own approval; added in Step 14) |
 | `steer_note` | `{text}` |
 | `session_ended` | `{}` |
 
@@ -142,6 +146,7 @@ approving it sets the character name for `seat`).
  "pending_images": [{"image_id": "", "purpose": "scene", "seat": null}],
  "action_set": {"id": "act-61", "prompt": "", "choices": [""],
                 "picks": {"p1": 0}} ,
+ "encounter": null,
  "steer_notes": [""], "open_jobs": ["job id"]}
 ```
 
@@ -222,10 +227,11 @@ Parent presses Start.
 
 **Play.**
 - Whisper transcribes continuously; the parent page shows the live transcript.
-- The suggester runs about every 40 seconds (`SUGGEST_INTERVAL_S`), and immediately after a
-  steering note. It sends the game state, the story so far and the recent transcript to the text
+- The suggester runs once every `suggest_interval_s` (default 60 seconds; see Settings), and
+  immediately after a steering note or the "suggest now" button. It skips a run when no new
+  transcript, steering note or state change has arrived since its last call. It sends the game state, the story so far and the recent transcript to the text
   provider and gets back up to four suggestions.
-- Suggestions appear on the parent page one every 10 seconds (`DRIP_INTERVAL_S`); each
+- Suggestions appear on the parent page one every `drip_interval_s` (default 15 seconds); each
   disappears 2 minutes after it appeared (`SUGGESTION_TTL_S`). The parent can approve any visible
   one. Approving applies it to the game state.
 - The parent can also set the scene, activity, NPCs and enemies by hand, and can type a steering
@@ -235,9 +241,55 @@ Parent presses Start.
   the parent page as pending; the parent approves (it becomes the main picture on the child
   screens) or rejects (deleted). A "picture now" button requests one at once.
 - Approving an `action_set` shows its 2 to 4 buttons over the lower middle of the child screen.
-  Each button is read aloud by the browser when shown and when tapped once; a second tap picks
-  it. Picks arrive on the parent page per seat; the parent resolves the action (chooses the
+  One tap picks a button. Next to each button is a "?" button that reads that choice aloud
+  (browser speech), as toybox does. Picks arrive on the parent page per seat; the parent resolves the action (chooses the
   outcome), which is logged and clears the buttons.
+
+**Picture shelf.** Each campaign has a shelf of approved pictures with a short title each
+(`data/campaigns/<campaign_id>/shelf/`). Every approved scene picture goes on it. During play the
+parent can show any shelf picture on the child screens at once, with no wait; when the scene
+changes, shelf pictures whose title matches the new scene are offered first. Before or during a
+session the parent can pre-generate: type a list of places or moments ("forest", "castle gate",
+"the haunted tree"), and each is made in the background and waits for approval onto the shelf.
+
+**Microphone pause.** A large pause switch on the parent page stops listening at once (nothing is
+transcribed or sent while paused) and shows a clear "not listening" mark; pressing it again
+resumes. Toybox had this and it was useful.
+
+**Turns (encounters).** The parent can start an encounter at any time during play: pick who
+takes part (seats and enemies) and their order. While it runs, the parent page shows whose turn it
+is, the child screens show a "Your turn" banner to that child and "<name>'s turn" to the others,
+and a new action set is aimed at the current seat by default. Resolving a normal action advances
+the turn; a quick action (a second, smaller choice in the same turn) does not. On an enemy's turn
+the parent narrates and presses Next. "End encounter" returns to free play. The suggester is told
+whose turn it is. There are no damage kinds, hit points or effects in v0; outcomes stay free text
+(see section 9, Encounter depth).
+
+**Settings.** The parent page has a settings panel, usable before and during play. Values are
+stored in the `settings` table and apply at once. Each has a floor the page will not go below, so
+the operator can slow things down by hand to save calls but not speed them past the floor.
+
+| Setting | Default | Floor | Ceiling |
+|---|---|---|---|
+| `suggest_interval_s` (seconds between text calls) | 60 | 30 | 600 |
+| `drip_interval_s` (seconds between suggestion cards) | 15 | 5 | 120 |
+| `suggestions_per_call` | 4 | 1 | 6 |
+| `suggestions_paused` | false | - | - |
+| `picture_interval_s` (starts from the session option) | 60 | 30 | 900 |
+| `pictures_paused` | false | - | - |
+| `mic_paused` | false | - | - |
+| `text_models` (provider and model per task, below) | see table | - | - |
+
+Text tasks and their default models (each can be switched to any listed choice):
+
+| Task | Default | Why | Other choices |
+|---|---|---|---|
+| `suggest` (play suggestions; lobby character names) | Claude Haiku | Runs most often; 8 s measured; cheapest on the subscription | Claude Sonnet, Codex (its small and its large model) |
+| `summary` (once at session end; becomes the next session's memory) | Claude Sonnet | Quality matters more than speed; one call per session | Claude Opus, Claude Haiku, Codex large |
+
+The list of selectable models is one table in `config.py` (provider, model id, label). The exact
+Codex model ids are read from the installed CLI in Step 9, not guessed here. Pictures always go
+through Codex.
 
 **End.** Parent presses End session. The server writes `summary.md` (text provider), updates
 `campaign.json` (`story_so_far`), saves characters, deletes pictures that were never approved,
@@ -323,6 +375,14 @@ All routes are under `/api`. `P` = parent token, `C` = child token. Errors use
 | POST | `/sessions/{sid}/action-sets/{id}/resolve` | P | `{outcome}` | `{version}` |
 | POST | `/sessions/{sid}/images/request` | P | - | `{job_id, version}` |
 | POST | `/sessions/{sid}/images/{id}/approve`, `/reject` | P | - | `{version}` |
+| GET | `/settings` | P | - | `{values: {...}, limits: {key: {min, max, default}}, text_model_choices: [{provider, model, label}]}` |
+| PUT | `/settings` | P | any subset of the settings keys | `{values}`; 422 `out_of_range` below a floor or above a ceiling |
+| POST | `/sessions/{sid}/suggest-now` | P | - | `{version}` |
+| GET | `/campaigns/{cid}/shelf` | P | - | `[{shelf_id, title, url, created_at}]` |
+| POST | `/campaigns/{cid}/shelf/pregenerate` | P | `{titles: [str]}` (1 to 12) | `{job_ids}` |
+| POST | `/campaigns/{cid}/shelf/{shelf_id}/approve`, `/reject` | P | - | `{ok}` |
+| POST | `/sessions/{sid}/shelf/{shelf_id}/show` | P | - | `{version}` |
+| POST | `/sessions/{sid}/encounter` | P | `{op: "start", order: [{kind, id}]}` \| `{op: "next"}` \| `{op: "end"}` | `{version}` |
 | GET | `/child/view` | C | - | child view (below) |
 | POST | `/child/pick` | C | `{action_set_id, choice_index}` | `{version}` |
 | GET | `/files/{cid}/{sid}/{image_id}` and `/files/{cid}/characters/{character_id}` | P; C only for approved pictures of its own session | - | the picture; 403 `not_approved` otherwise |
@@ -337,7 +397,8 @@ story_so_far, saved_characters: [{character_id, name, avatar_url}]}`.
 
 **Child view** (built only from approval events): `{status, version, view_mode,
 me: {seat, name, avatar_url} | null, party: [{seat, name, avatar_url}],
-scene_title, main_image_url | null, action_set: {id, prompt, choices, my_pick} | null}`.
+scene_title, main_image_url | null, action_set: {id, prompt, choices, my_pick, quick} | null,
+turn: {current_name, mine: bool} | null}`.
 In `per-child` mode `party` is empty; on the party screen `me` is null.
 
 WebSocket `/ws` (toybox protocol: first message `{"type":"auth","token"}`, then `subscribe`;
@@ -402,11 +463,17 @@ dollhouses-and-dragons/
 - **Slow pictures are designed around, not waited on.** A picture takes about 45 seconds, so
   pictures are background jobs (two at a time) that arrive as pending approvals. The picture
   timer skips when nothing changed.
-- **Suggestions are batched, then dripped.** One text call returns up to four suggestions; the
-  server releases one every 10 seconds and expires each after 2 minutes.
+- **Suggestions are batched, then dripped, and the pace is the operator's.** One text call
+  returns up to four suggestions; by default there is one call a minute and one card every 15
+  seconds, each gone after 2 minutes. A settings panel lets the operator slow or pause this
+  during play; floors stop it going faster than the defaults' lower bounds. A call is skipped
+  when nothing new has happened.
+- **Text models are chosen per task.** Both the Claude and the Codex command-line tools can
+  serve text; the cheap fast model does the frequent suggestions and a stronger one writes the
+  end-of-session summary. Pictures always go through Codex.
 - **Two children, two picks: the parent decides.** No automatic vote in v0.
-- **Pre-reader friendly buttons.** Large buttons, read aloud by the browser; first tap reads,
-  second tap picks.
+- **Pre-reader friendly buttons.** Large buttons; one tap picks; a "?" button beside each one
+  reads it aloud (the toybox pattern, `ChoiceReadButton`).
 - **Privacy.** `data/` is never committed. Code, tests, docs and fixtures use "Child A" and
   "Child B"; the sample transcript is synthetic. The repository is private until after the first
   play session and a name check. Note for the README: during play, transcribed room speech
@@ -420,15 +487,15 @@ dollhouses-and-dragons/
 | Picture speed (about 45 s) | Pictures lag the story | Background jobs, approval queue, "picture now" button; a faster provider can be added behind `ImageProvider` |
 | Named characters from games or shows | The image tool may refuse or alter them | Describe the look in words; let the parent upload a reference picture; redo button |
 | Whisper and children's voices | Small children are transcribed poorly | Parent can type everything; suggestions work from whatever was heard plus steering notes |
-| Subscription limits | Many calls in one session could hit a usage limit | Timer skips when nothing changed; one text call per 40 s; providers fail soft (a notice, play continues by hand) |
+| Subscription limits | Many calls in one session could hit a usage limit | Both timers skip when nothing changed; one text call a minute by default, slower or paused from the settings panel; providers fail soft (a notice, play continues by hand) |
 | CLI behavior changes | `codex exec` or `claude -p` flags or output change | Adapters are small; `scripts/smoke_real.py` detects it in one run |
 | Structured output flags | `claude --output-format json --json-schema` and `codex exec --output-schema` exist in help but are untried here | Steps 6 and 9 try them in their real-call evidence; fallback is to extract and validate JSON from plain text |
 | `codex exec -i <FILE>` for reference pictures | Listed in help but untried with the image tool | Step 7 tries it; fallback is a text description |
 | Codex leaves a copy of each picture under `%USERPROFILE%\.codex\generated_images\` | Private pictures accumulate outside `data/` | The adapter deletes only a file it can attribute to its own job from that job's output; otherwise it leaves it and the README says where to clear them |
 | First-run downloads | The Silero VAD model and the whisper model need the network once; CUDA needs the cuBLAS/cuDNN runtime | `scripts/fetch_models.py`; whisper falls back to CPU; the README lists this |
 | Windows Firewall | Child devices cannot reach port 8420 until Windows allows it | The first LAN start prompts the operator; M1 checks a second device connects |
-| Encounter mode (after first play) | A friend who plays D&D suggested a battle handler (turns, actions, a quick action, state updates) and creature interaction (damage kinds such as slash or fireball, reactions, effects). v0 has only free-text outcomes | Planned as the first phase after M2: turn order over seats using `for_seat` action sets, a quick action per turn, damage kind on a choice, reaction and effects as events on enemies and players. v0 keeps the hook (`for_seat`) and the seed so nothing is reworked |
-| Deferred after v0 | Web-search avatars; picture icons on buttons; stopping-point detection; reusing old scene pictures; a fuller steering terminal; enemy health or turns; generated frontend types | Decide after the first play session |
+| Encounter depth (after first play) | v0 has turns and quick actions (Step 13) but not the rest of the friend's ideas: damage kinds such as slash or fireball, creature reactions, and effects that stick | The first phase after M2 adds a damage kind on a choice, and reaction and effects as events on enemies and players, once a real session shows what suits the children |
+| Deferred after v0 | Web-search avatars; picture icons on buttons; stopping-point detection; a storybook page at session end (operator: much later); a fuller steering terminal; enemy health or turns; generated frontend types | Decide after the first play session |
 
 ## 10. How to Run
 
@@ -504,7 +571,7 @@ Appendix lists known transitive dependencies.
 ### Step 1: Project skeleton and campaign/session storage
 - **Problem:** Create the uv project (Python pinned to 3.12), FastAPI app, `config.py`, and Vite app skeleton with `/parent` and `/child` routes. Implement the folder layout and id rules of section 3, the event types and suggestion kinds, the append-only event log with truncated-line handling, the single locked writer, the pure state fold, restart recovery, the one-open-session rule, and parent routes to create and read campaigns and sessions (auth dependency stubbed until Step 2).
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-29)
 - **Issue:** #1
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** the project skeleton, storage and game core, campaign and session routes, tests.
@@ -513,7 +580,7 @@ Appendix lists known transitive dependencies.
 - **Depends on:** none
 
 ### Step 2: PIN, bind guard, tokens and serving the built frontend
-- **Problem:** Add `db.py` with the section 3 tables. Copy toybox `core/errors.py`, `auth.py`, `pin.py`, `pin_rate_limit.py`, `bind_guard.py` and `api/auth_dep.py` with the prefix renamed and their database access pointed at `db.py`. Write `api/auth.py` for `/auth/status`, `/auth/pin/setup` (loopback clients only, refused once set) and `/auth/pin/login`. Protect every existing route with the parent token. Make `app.py` serve `frontend/dist` with a single-page fallback. Add the parent PIN setup and login screens.
+- **Problem:** Add `db.py` with the section 3 tables. `src/dnd/core/errors.py` already exists from Step 1 and owns the `AppError` classes: merge what toybox's `core/errors.py` adds into it, never overwrite it. Replace the Step 1 auth stub (`api/auth_stub.py`) with the real dependency and delete the stub. Also fold in three small Step 1 review notes: retry `read_session` when Windows briefly refuses a read during an atomic replace (a poll of `/sessions/current` must not return a one-off 500); put a `max_length` on request `name` fields; and remove the unused `ensure_inside` in `storage/paths.py` (or make `resolve_inside` its only implementation). Copy toybox `auth.py`, `pin.py`, `pin_rate_limit.py`, `bind_guard.py` and `api/auth_dep.py` with the prefix renamed and their database access pointed at `db.py`. Write `api/auth.py` for `/auth/status`, `/auth/pin/setup` (loopback clients only, refused once set) and `/auth/pin/login`. Protect every existing route with the parent token. Make `app.py` serve `frontend/dist` with a single-page fallback. Add the parent PIN setup and login screens.
 - **Type:** code
 - **Status:** pending
 - **Issue:** #2
@@ -546,14 +613,14 @@ Appendix lists known transitive dependencies.
 - **Depends on:** 3
 
 ### Step 5: Play loop by hand
-- **Problem:** Build the parent Play page: state panel (showing the adventure seed) to set scene and activity and to add or remove NPCs and enemies; action set editor (for everyone or for one seat); picks panel; resolve. Build the child action buttons (large, read aloud, first tap reads, second tap picks; copy toybox `tts.ts` and `wakeLock.ts`) and show the scene title in the main area until a picture exists.
+- **Problem:** Build the parent Play page: state panel (showing the adventure seed) to set scene and activity and to add or remove NPCs and enemies; action set editor (for everyone or for one seat); picks panel; resolve. Build the child action buttons (large; one tap picks; a "?" button beside each reads it aloud, after toybox's `ChoiceReadButton`; copy toybox `tts.ts` and `wakeLock.ts`) and show the scene title in the main area until a picture exists.
 - **Type:** code
 - **Status:** pending
 - **Issue:** #5
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** a session playable by typing: scene, cast, action buttons, picks, outcomes.
 - **Files:** `src/dnd/api/play.py`, `src/dnd/game/engine.py`, `frontend/src/parent/pages/Play.tsx`, `frontend/src/parent/components/StatePanel.tsx`, `frontend/src/parent/components/ActionSetEditor.tsx`, `frontend/src/parent/components/PicksPanel.tsx`, `frontend/src/child/components/ActionButtons.tsx`, `frontend/src/child/tts.ts`, `frontend/src/child/wakeLock.ts`, `tests/test_play.py`
-- **Done when:** pytest and vitest pass, including a full round trip through the app: parent shows an action set, each child token sees it, each picks, the parent view lists both picks by seat, resolve clears the buttons from both child views, and every action is in `events.jsonl`; an action set with `for_seat` appears only in that seat's child view (and on the party screen); a vitest test shows the first tap speaks and does not pick, and the second tap picks.
+- **Done when:** pytest and vitest pass, including a full round trip through the app: parent shows an action set, each child token sees it, each picks, the parent view lists both picks by seat, resolve clears the buttons from both child views, and every action is in `events.jsonl`; an action set with `for_seat` appears only in that seat's child view (and on the party screen); a vitest test shows one tap on a choice picks it without speaking, and a tap on its "?" button speaks it and does not pick.
 - **Depends on:** 4
 
 ### Step 6: Picture provider, job queue and the approval gate
@@ -568,7 +635,7 @@ Appendix lists known transitive dependencies.
 - **Depends on:** 5
 
 ### Step 7: Avatars and the scene picture timer
-- **Problem:** Add avatar requests per seat from the character name or an uploaded reference picture (at most 15 MB; try `codex exec -i <FILE>`, fall back to a text description), with approve or redo on the parent page and the approved avatar shown on child screens and saved for the character. Add the scene picture timer (the session's `picture_interval_s`; skips when scene, activity and cast are unchanged since the last request).
+- **Problem:** Add avatar requests per seat from the character name or an uploaded reference picture (at most 15 MB; try `codex exec -i <FILE>`, fall back to a text description), with approve or redo on the parent page and the approved avatar shown on child screens and saved for the character. Add the scene picture timer (the `picture_interval_s` setting, which starts from the session option and has a floor of 30 s, and the `pictures_paused` setting; skips when scene, activity and cast are unchanged since the last request).
 - **Type:** code
 - **Status:** pending
 - **Issue:** #7
@@ -579,40 +646,40 @@ Appendix lists known transitive dependencies.
 - **Depends on:** 6
 
 ### Step 8: Whisper transcript
-- **Problem:** Copy the toybox audio modules (`capture`, `ring_buffer`, `vad`, `stt`, `devices`; remove the metrics import). Write the pipeline: each utterance is appended to `transcript.jsonl`, published on `transcript`, and kept in a rolling buffer. Honor the session's whisper option and `DND_DISABLE_AUDIO=1`. Add `scripts/fetch_models.py` for the Silero VAD model. Show the live transcript on the parent page; report microphone and model problems on `notices`.
+- **Problem:** Copy the toybox audio modules (`capture`, `ring_buffer`, `vad`, `stt`, `devices`; remove the metrics import). Write the pipeline: each utterance is appended to `transcript.jsonl`, published on `transcript`, and kept in a rolling buffer. Honor the session's whisper option and `DND_DISABLE_AUDIO=1`. Add `scripts/fetch_models.py` for the Silero VAD model. Add the microphone pause: a `mic_paused` setting that stops capture and transcription at once, a large pause switch on the parent page with a clear "not listening" mark, and a `PUT` route for it if the settings routes of Step 9 do not exist yet (Step 9 then folds it into the settings store). Show the live transcript on the parent page; report microphone and model problems on `notices`.
 - **Type:** code
 - **Status:** pending
 - **Issue:** #8
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** live transcript on the parent page during a session.
-- **Files:** `src/dnd/audio/capture.py`, `src/dnd/audio/ring_buffer.py`, `src/dnd/audio/vad.py`, `src/dnd/audio/stt.py`, `src/dnd/audio/devices.py`, `src/dnd/audio/pipeline.py`, `src/dnd/app.py`, `scripts/fetch_models.py`, `frontend/src/parent/components/TranscriptPane.tsx`, `tests/test_audio_pipeline.py`
-- **Done when:** pytest and vitest pass, including an integration test that injects audio segments through the pipeline with a stub recognizer and sees lines in `transcript.jsonl` and on the parent WebSocket; the app starts cleanly with audio disabled, with whisper switched off, and with the VAD model file missing (a notice, no crash).
+- **Files:** `src/dnd/audio/capture.py`, `src/dnd/audio/ring_buffer.py`, `src/dnd/audio/vad.py`, `src/dnd/audio/stt.py`, `src/dnd/audio/devices.py`, `src/dnd/audio/pipeline.py`, `src/dnd/app.py`, `scripts/fetch_models.py`, `frontend/src/parent/components/TranscriptPane.tsx`, `frontend/src/parent/components/MicPause.tsx`, `tests/test_audio_pipeline.py`
+- **Done when:** pytest and vitest pass, including an integration test that injects audio segments through the pipeline with a stub recognizer and sees lines in `transcript.jsonl` and on the parent WebSocket; while paused, injected audio produces no transcript line and no WebSocket message, and resuming restores both; the app starts cleanly with audio disabled, with whisper switched off, and with the VAD model file missing (a notice, no crash).
 - **Depends on:** 4
 
 ### Step 9: Suggester
-- **Problem:** Add the `TextProvider` interface with a fake and the Claude adapter (`claude -p --model haiku --tools "" --strict-mcp-config --no-session-persistence --setting-sources project`, prompt on stdin, empty temporary working folder, timeout 60 s, never `--bare`; try `--output-format json --json-schema`, fall back to extracting JSON from text). Build the suggester: batch call every `SUGGEST_INTERVAL_S` and right after a steering note; strict validation against the one kind list; drip one every `DRIP_INTERVAL_S`; expire after `SUGGESTION_TTL_S`; approval applies the suggestion to the state (scene, activity, NPC, enemy, action set; in the lobby, `character` for a seat). Add the approve and steer routes and publish `suggestions`.
+- **Problem:** Add the settings store and routes (`GET`/`PUT /api/settings` with the floors and ceilings of section 4, kept in the `settings` table; the limits and the text-model choice list live once in `config.py`). Add the `TextProvider` interface with a fake, a Codex text adapter (`codex.cmd exec --skip-git-repo-check --ephemeral --sandbox read-only -C <empty dir> -`, prompt on stdin, model from the settings; list the CLI's real model ids first and record them in `config.py`), and the Claude adapter (`claude -p --model <from settings> --tools "" --strict-mcp-config --no-session-persistence --setting-sources project`, prompt on stdin, empty temporary working folder, timeout 60 s, never `--bare`; try `--output-format json --json-schema`, fall back to extracting JSON from text). Build the suggester: batch call every `suggest_interval_s` (skipped when nothing new has arrived, and while paused), right after a steering note, and on "suggest now"; strict validation against the one kind list; drip one every `drip_interval_s`; expire after `SUGGESTION_TTL_S`; approval applies the suggestion to the state (scene, activity, NPC, enemy, action set; in the lobby, `character` for a seat). Add the approve and steer routes and publish `suggestions`.
 - **Type:** code
 - **Status:** pending
 - **Issue:** #9
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** suggestions offered, expired and applied through the API.
-- **Files:** `src/dnd/ai/claude_cli.py`, `src/dnd/ai/suggester.py`, `src/dnd/ai/prompts.py`, `src/dnd/ai/providers.py`, `src/dnd/api/play.py`, `src/dnd/game/engine.py`, `src/dnd/app.py`, `tests/test_suggester.py`, `tests/test_claude_cli.py`
-- **Done when:** pytest passes with the fake provider and a fake clock, including: four suggestions are released 10 s apart; approving one after 2 minutes returns 410 `suggestion_expired`; approving a `scene` appends `scene_set` and approving an `action_set` shows buttons in the child view; malformed or wrong-kind provider output is dropped with a notice; a steering note and the session seed appear in the next prompt, and a note triggers a call; transcript text containing `& | % ^ "` reaches the provider's stdin unchanged. Separately, the saved evidence shows one real batch fetched by the adapter with the hardened flags (command, seconds, whether the schema flag worked).
+- **Files:** `src/dnd/ai/claude_cli.py`, `src/dnd/ai/codex_text.py`, `src/dnd/settings.py`, `src/dnd/api/settings.py`, `src/dnd/config.py`, `tests/test_settings.py`, `src/dnd/ai/suggester.py`, `src/dnd/ai/prompts.py`, `src/dnd/ai/providers.py`, `src/dnd/api/play.py`, `src/dnd/game/engine.py`, `src/dnd/app.py`, `tests/test_suggester.py`, `tests/test_claude_cli.py`
+- **Done when:** pytest passes with the fake provider and a fake clock, including: four suggestions are released one drip interval apart; changing `suggest_interval_s` or `drip_interval_s` through `PUT /api/settings` changes the pace of the running suggester, a value below its floor is refused with 422 `out_of_range`, and pausing stops calls; no call is made when nothing new has arrived; the `suggest` task uses the provider and model in the settings (checked with two fakes); approving one after 2 minutes returns 410 `suggestion_expired`; approving a `scene` appends `scene_set` and approving an `action_set` shows buttons in the child view; malformed or wrong-kind provider output is dropped with a notice; a steering note and the session seed appear in the next prompt, and a note triggers a call; transcript text containing `& | % ^ "` reaches the provider's stdin unchanged. Separately, the saved evidence shows one real batch fetched by each adapter (Claude with the hardened flags, and Codex) with command, model, seconds and whether the schema flag worked.
 - **Depends on:** 5, 8
 
 ### Step 10: Suggestion strip and steering on the parent page
-- **Problem:** Build the suggestion strip (cards appear as they are released, show a countdown, vanish at expiry, one tap approves), the lobby's character-name suggestion on the player card, and the steering note box.
+- **Problem:** Build the suggestion strip (cards appear as they are released, show a countdown, vanish at expiry, one tap approves), a "suggest now" button, the lobby's character-name suggestion on the player card, the steering note box, and the settings panel (sliders or steppers bounded by the limits the server returns, pause switches, and a provider and model picker per text task).
 - **Type:** code
 - **Status:** pending
 - **Issue:** #10
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** the parent approves suggestions and steers from the Play page.
-- **Files:** `frontend/src/parent/components/SuggestionStrip.tsx`, `frontend/src/parent/components/ApprovalCard.tsx`, `frontend/src/parent/components/SteerBox.tsx`, `frontend/src/parent/components/PlayerCard.tsx`, `frontend/src/parent/pages/Play.tsx`, `frontend/src/parent/pages/Lobby.tsx`
-- **Done when:** vitest passes, including: a card appears on a `suggestions` message, disappears at its `expires_at`, approve calls the route and removes the card, a 410 removes the card with a small notice; the steer box posts the note and clears. `npm run typecheck` and `npm run build` succeed.
+- **Files:** `frontend/src/parent/components/SuggestionStrip.tsx`, `frontend/src/parent/components/ApprovalCard.tsx`, `frontend/src/parent/components/SteerBox.tsx`, `frontend/src/parent/components/SettingsPanel.tsx`, `frontend/src/parent/components/PlayerCard.tsx`, `frontend/src/parent/pages/Play.tsx`, `frontend/src/parent/pages/Lobby.tsx`
+- **Done when:** vitest passes, including: a card appears on a `suggestions` message, disappears at its `expires_at`, approve calls the route and removes the card, a 410 removes the card with a small notice; the steer box posts the note and clears; the settings panel cannot be set below a floor, saves through `PUT /api/settings`, and shows the server's values after saving. `npm run typecheck` and `npm run build` succeed.
 - **Depends on:** 9
 
 ### Step 11: End of session and the next session
-- **Problem:** Implement End session as re-runnable sub-steps: write `summary.md` with the text provider (a plain event digest if the provider fails), update `campaign.json` `story_so_far`, save characters and avatars to the campaign, delete pictures never approved, revoke the session's child tokens, then append `session_ended` last; a second End is a no-op. A new session in the same campaign offers the saved characters in the lobby and gives the suggester the story so far. Add the Ended page.
+- **Problem:** Implement End session as re-runnable sub-steps: write `summary.md` with the text provider using the `summary` task's model from the settings (a plain event digest if the provider fails), update `campaign.json` `story_so_far`, save characters and avatars to the campaign, delete pictures never approved, revoke the session's child tokens, then append `session_ended` last; a second End is a no-op. A new session in the same campaign offers the saved characters in the lobby and gives the suggester the story so far. Add the Ended page.
 - **Type:** code
 - **Status:** pending
 - **Issue:** #11
@@ -632,6 +699,28 @@ Appendix lists known transitive dependencies.
 - **Files:** `scripts/launch.ps1`, `scripts/smoke_real.py`, `scripts/replay_transcript.py`, `README.md`, `LICENSE`, `tests/fixtures/sample_session.txt`
 - **Done when:** `uv run python scripts/smoke_real.py` exits 0 on the host and its saved output names the real providers used and the seconds each took; the full pytest, vitest, ruff, ruff format check, mypy, typecheck and build gates pass; `launch.ps1` contains only ASCII.
 - **Depends on:** 11
+
+### Step 13: Turns
+- **Problem:** Add encounters with turns. Backend: the three encounter events, `encounter` in the fold (`{order, index}` or null), the `/sessions/{sid}/encounter` route (start with a validated order of existing seats and enemy names, next, end), `quick` on action sets, automatic advance when a non-quick action set aimed at the current seat is resolved, the `turn` field in the child view, and the current turn in the suggester prompt. Parent Play page: an encounter panel (choose participants and order, whose turn, Next, End) and the action set editor defaulting to the current seat with a "quick action" checkbox. Child screens: a "Your turn" banner for the current seat and "<name>'s turn" for the others (all seats shown on the party screen).
+- **Type:** code
+- **Status:** pending
+- **Issue:** #15
+- **Flags:** --reviewers code --isolation worktree
+- **Produces:** turn-based encounters the parent runs from the Play page.
+- **Files:** `src/dnd/game/events.py`, `src/dnd/game/state.py`, `src/dnd/game/engine.py`, `src/dnd/game/views.py`, `src/dnd/api/play.py`, `src/dnd/ai/prompts.py`, `frontend/src/shared/types.ts`, `frontend/src/parent/components/EncounterPanel.tsx`, `frontend/src/parent/components/ActionSetEditor.tsx`, `frontend/src/parent/pages/Play.tsx`, `frontend/src/child/components/TurnBanner.tsx`, `frontend/src/child/App.tsx`, `tests/test_encounter.py`
+- **Done when:** pytest and vitest pass, including an integration test through the app: start an encounter with two seats and one enemy; the first seat's child view has `turn.mine` true and the other's false; resolving a quick action keeps the turn; resolving a normal action advances it; Next on the enemy's turn wraps to the first seat; an order naming an unknown seat or enemy is refused; End clears `turn` from child views; the suggester prompt names whose turn it is; rebuilding state from the event file reproduces the encounter.
+- **Depends on:** 12
+
+### Step 14: Picture shelf and pre-generation
+- **Problem:** Add the campaign picture shelf. Storage: `shelf/` under the campaign with one JPEG and one small JSON (`shelf_id` = the image id, `title`, `created_at`) per picture; every approved scene picture is copied onto it with the scene title. Routes: list the shelf, pre-generate from a list of titles (background jobs through the existing image queue; results wait as pending shelf pictures until approved or rejected), and show a shelf picture in the open session (`shelf_image_shown`, which sets the main picture at once). The gated `/files` route serves a shelf picture to a child token only when it is the session's current main picture. Parent page: a shelf strip on the Play page (matching titles first when the scene changes), and a pre-generate box on the Lobby and Play pages.
+- **Type:** code
+- **Status:** pending
+- **Issue:** #16
+- **Flags:** --reviewers code --isolation worktree
+- **Produces:** instant pictures from a per-campaign shelf, and pictures prepared ahead of a session.
+- **Files:** `src/dnd/storage/shelf.py`, `src/dnd/api/shelf.py`, `src/dnd/api/files.py`, `src/dnd/ai/image_jobs.py`, `src/dnd/game/events.py`, `src/dnd/game/state.py`, `src/dnd/game/engine.py`, `src/dnd/game/views.py`, `src/dnd/app.py`, `frontend/src/shared/types.ts`, `frontend/src/parent/components/ShelfStrip.tsx`, `frontend/src/parent/components/PregenerateBox.tsx`, `frontend/src/parent/pages/Play.tsx`, `frontend/src/parent/pages/Lobby.tsx`, `tests/test_shelf.py`
+- **Done when:** pytest and vitest pass with the fake provider, including an integration test through the app: approving a scene picture puts it on the shelf with the scene title; showing a shelf picture changes the child view's main picture with no image job; pre-generating three titles creates three pending shelf pictures that are not listed on the shelf and not served to a child token until approved; a rejected one is deleted; a shelf picture that is not the current main picture is refused to a child token; more than 12 titles is refused; a second session in the campaign lists the first session's shelf.
+- **Depends on:** 13
 
 ### Manual Steps
 (These run after /build-phase completes. Operator drives; M1 can be run for the operator in the build window, except the second-device checks.)
@@ -674,7 +763,7 @@ Problems found in M1 that would spoil play are fixed before M2.
   |---|---|
   | Setup | New campaign and session, setup questions answered, both child devices paired by code |
   | Lobby | Two players added, avatars approved and visible top left with the name top middle |
-  | Play | Transcript flows; at least one suggestion approved; at least one picture approved and shown; both children pick an action |
+  | Play | Transcript flows; at least one suggestion approved; at least one picture approved and shown; both children pick an action; one encounter run with turns |
   | End | Session ends; summary, characters and approved pictures are in the campaign folder |
   | Next session | A second session offers the same characters and continues the story |
 
@@ -736,13 +825,13 @@ Toybox is under the MIT License by the same owner; this project uses the MIT Lic
 | P11 | P | Plan and build in the dev main window | stands |
 | P12 | P | Private GitHub repository now; switch to public after first play and a name check | stands |
 | D1 | D | Start fresh and copy toybox modules; do not fork | stands |
-| D2 | D | Pictures via `codex exec`, text via `claude -p`, each behind an interface | stands |
+| D2 | D | Pictures via Codex; text via Claude or Codex, model chosen per task (suggestions: Claude Haiku; summary: Claude Sonnet by default) | changed 2026-12-29 |
 | D3 | D | Game data in folders with an append-only events file; SQLite only for auth | stands |
 | D4 | D | Child devices pair with a 4-digit single-use code; never the parent PIN | stands |
 | D5 | D | Two different picks: the parent decides; no automatic vote | stands |
-| D6 | D | Buttons read aloud; first tap reads, second tap picks | stands |
+| D6 | D | One tap picks; a "?" button beside each choice reads it aloud | changed 2026-12-29 |
 | D7 | D | Picture timer skips when nothing changed; two picture jobs at a time | stands |
-| D8 | D | One text call per about 40 s, results dripped | stands |
+| D8 | D | One text call a minute and a card every 15 s by default; a settings panel slows or pauses it, with floors | changed 2026-12-29 |
 | D9 | D | Keep approved pictures at session end; delete the rest | stands |
 | D10 | D | Code and docs say Child A and Child B; `data/` never committed | stands |
 | D11 | D | One LAN port, 8420, serving the built app and the API; dev server 4420 on this computer only | changed 2026-12-29 |
@@ -751,6 +840,10 @@ Toybox is under the MIT License by the same owner; this project uses the MIT Lic
 | D14 | D | PIN setup only from the host itself; pairing codes rate limited | stands |
 | D15 | D | Only one session open at a time; child tokens end with the session | stands |
 | D16 | D | Pictures stored downscaled as JPEG (1280 px; avatars 512 px) | stands |
-| P13 | P | Friend's ideas: dungeon maker becomes the optional adventure seed in v0; battle handler and creature damage, reaction and effects become encounter mode after first play | stands |
+| P13 | P | Friend's ideas: adventure seed and turns with quick actions in v0 (Step 13); damage kinds, reactions and effects after first play | changed 2026-12-29 |
+| P15 | P | Picture shelf: reuse approved pictures at once, and pre-generate pictures for a session (Step 14) | stands |
+| P16 | P | Microphone pause switch on the parent page (Step 8) | stands |
+| P17 | P | Storybook page at session end: good idea, much later, not in this plan | stands |
+| P14 | P | Text model per task must be easy for the operator to change (settings panel picker, applies at once) | stands |
 | D18 | D | Action sets can be aimed at one seat (`for_seat`), as the hook for turns | stands |
-| D17 | D | Twelve build steps (review split the auth, picture and suggestion steps); second-device check added to M1 | stands |
+| D17 | D | Fourteen build steps (review split the auth, picture and suggestion steps); second-device check added to M1 | stands |

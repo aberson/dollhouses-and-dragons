@@ -1,0 +1,313 @@
+"""The single writer: every append to a session's ``events.jsonl`` goes through here.
+
+The engine holds one :class:`asyncio.Lock` per session (kept for the engine's lifetime, never
+replaced) and assigns ``seq`` under it, so concurrent appends are gap-free and strictly
+increasing. Code on other threads must hand work to the event loop
+(``loop.call_soon_threadsafe``) rather than call :meth:`Engine.append` directly.
+
+A failed or cancelled write never leaves the lock early: the writer waits for its worker thread
+to finish, marks the session for a reload, and the next append re-reads the log's last good
+state (repairing a partial line) under the same lock before it assigns a ``seq``.
+
+``session_started`` and ``session_ended`` also update ``session.json`` (status, ``started_at``,
+``ended_at``). On load, ``session.json`` is reconciled with the log; the log wins.
+
+Loading a session repairs a truncated last line (see ``storage/eventlog.py``) and performs restart
+recovery: every requested picture with no result gets ``image_failed`` with
+``reason: "restart"``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+from dnd.clock import Clock, utc_now_iso
+from dnd.core.errors import InvalidEventError, SessionAlreadyOpenError, SessionEndedError
+from dnd.game.events import SUGGESTION_KINDS, Event, is_event_type
+from dnd.game.state import STATUS_ENDED, GameState, apply, fold
+from dnd.storage.campaigns import read_campaign
+from dnd.storage.eventlog import (
+    EventLogLoad,
+    SkippedLine,
+    append_event,
+    read_event_log,
+    repair_tail,
+)
+from dnd.storage.paths import DataPaths, validate_campaign_id, validate_session_id
+from dnd.storage.sessions import (
+    SessionOptions,
+    create_session_files,
+    find_open_sessions,
+    read_session,
+    update_session_record,
+)
+
+log = logging.getLogger(__name__)
+
+RESTART_REASON: Final = "restart"
+_SUGGESTION_KIND_SET: Final = frozenset(SUGGESTION_KINDS)
+
+SessionKey = tuple[str, str]
+
+
+@dataclass
+class SessionHandle:
+    campaign_id: str
+    session_id: str
+    state: GameState
+    last_seq: int
+    skipped: list[SkippedLine] = field(default_factory=list)
+    recovered_jobs: list[str] = field(default_factory=list)
+    # Set after a failed or cancelled write: the file may differ from ``state``/``last_seq``.
+    needs_reload: bool = False
+
+    @property
+    def key(self) -> SessionKey:
+        return (self.campaign_id, self.session_id)
+
+
+def validate_event_input(event_type: object, data: object) -> dict[str, Any]:
+    """Check an event's type against the one type list and its ``data`` top-level shape.
+
+    Returns a JSON round-tripped copy of ``data`` so later caller mutation cannot change history.
+    """
+    if not is_event_type(event_type):
+        raise InvalidEventError(f"unknown event type: {event_type!r}")
+    if not isinstance(data, dict):
+        raise InvalidEventError("event data must be an object")
+    try:
+        copied = json.loads(json.dumps(data, ensure_ascii=False, allow_nan=False))
+    except (TypeError, ValueError) as exc:
+        raise InvalidEventError(f"event data is not JSON-serialisable: {exc}") from exc
+    if event_type == "suggestion_offered":
+        suggestion = copied.get("suggestion")
+        if not isinstance(suggestion, dict) or suggestion.get("kind") not in _SUGGESTION_KIND_SET:
+            raise InvalidEventError("suggestion kind is not in the suggestion kind list")
+    assert isinstance(copied, dict)
+    return copied
+
+
+def session_record_changes(before: GameState, after: GameState, event: Event) -> dict[str, Any]:
+    """The ``session.json`` fields an event changes (empty for most events)."""
+    changes: dict[str, Any] = {}
+    if after.status != before.status:
+        changes["status"] = after.status
+    if event.type == "session_started" and "status" in changes:
+        changes["started_at"] = event.ts
+    if event.type == "session_ended" and "status" in changes:
+        changes["ended_at"] = event.ts
+    return changes
+
+
+def lifecycle_from_log(events: Iterable[Event], state: GameState) -> dict[str, Any]:
+    """``status``, ``started_at`` and ``ended_at`` as the event log says they are."""
+    started_at: str | None = None
+    ended_at: str | None = None
+    current = GameState()
+    for event in events:
+        if event.type in ("session_started", "session_ended"):
+            nxt = apply(current, event)
+            changes = session_record_changes(current, nxt, event)
+            started_at = changes.get("started_at", started_at)
+            ended_at = changes.get("ended_at", ended_at)
+            current = nxt
+    return {"status": state.status, "started_at": started_at, "ended_at": ended_at}
+
+
+class Engine:
+    def __init__(self, paths: DataPaths, clock: Clock = utc_now_iso) -> None:
+        self.paths = paths
+        self.clock = clock
+        self._handles: dict[SessionKey, SessionHandle] = {}
+        self._locks: dict[SessionKey, asyncio.Lock] = {}
+        # Serialises open-session transitions (creating a session) across all campaigns.
+        self._session_lock = asyncio.Lock()
+
+    def _lock_for(self, key: SessionKey) -> asyncio.Lock:
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = self._locks[key] = asyncio.Lock()
+        return lock
+
+    # -- loading -------------------------------------------------------------------------------
+
+    def _read_log(self, key: SessionKey) -> EventLogLoad:
+        path = self.paths.events_file(*key)
+        load = read_event_log(path)
+        for skipped in load.skipped:
+            log.warning(
+                "skipped bad last line %d of %s/%s events.jsonl: %s",
+                skipped.line_number,
+                key[0],
+                key[1],
+                skipped.reason,
+            )
+        repair_tail(path, load)
+        return load
+
+    def _reconcile_record(self, key: SessionKey, load: EventLogLoad, state: GameState) -> None:
+        if update_session_record(self.paths, *key, lifecycle_from_log(load.events, state)):
+            log.warning("session.json of %s/%s did not match its event log; fixed", *key)
+
+    def _load(self, key: SessionKey) -> SessionHandle:
+        """First load of a session: repair, reconcile ``session.json``, restart recovery."""
+        read_session(self.paths, *key)  # 404 for an unknown session
+        load = self._read_log(key)
+        state = fold(load.events)
+        handle = SessionHandle(
+            campaign_id=key[0],
+            session_id=key[1],
+            state=state,
+            last_seq=load.last_seq,
+            skipped=list(load.skipped),
+        )
+        self._reconcile_record(key, load, state)
+        if state.status != STATUS_ENDED:
+            for job_id in list(state.open_jobs):
+                data = validate_event_input(
+                    "image_failed", {"job_id": job_id, "reason": RESTART_REASON}
+                )
+                event, new_state, changes = self._prepare(handle, "image_failed", data)
+                self._persist(key, event, changes)
+                self._commit(handle, event, new_state)
+                handle.recovered_jobs.append(job_id)
+        self._handles[key] = handle
+        return handle
+
+    def _reload(self, handle: SessionHandle) -> None:
+        """Re-read the log after a failed write. No restart recovery: jobs may still be running.
+
+        Only call while holding the session lock, or when it is free (no write in flight).
+        """
+        load = self._read_log(handle.key)
+        handle.state = fold(load.events)
+        handle.last_seq = load.last_seq
+        handle.skipped = list(load.skipped)
+        self._reconcile_record(handle.key, load, handle.state)
+        handle.needs_reload = False
+
+    def _current_handle(self, key: SessionKey) -> SessionHandle:
+        """The handle, loaded or refreshed. Caller holds the session lock or it is free."""
+        handle = self._handles.get(key)
+        if handle is None:
+            return self._load(key)
+        if handle.needs_reload:
+            self._reload(handle)
+        return handle
+
+    def open_session(self, campaign_id: str, session_id: str) -> SessionHandle:
+        """Return the in-memory handle, loading (and repairing, recovering) it on first use.
+
+        Synchronous on purpose: with no ``await`` inside, two coroutines cannot both load the
+        same session. A handle waiting for a reload is refreshed here only while no append holds
+        its lock; otherwise that append's successor reloads it under the lock.
+        """
+        key = (validate_campaign_id(campaign_id), validate_session_id(session_id))
+        handle = self._handles.get(key)
+        if handle is not None and handle.needs_reload and self._lock_for(key).locked():
+            return handle
+        return self._current_handle(key)
+
+    def rebuild_state(self, campaign_id: str, session_id: str) -> GameState:
+        """Fold the events file from scratch (read only; no repair, no recovery)."""
+        path = self.paths.events_file(campaign_id, session_id)
+        return fold(read_event_log(path).events)
+
+    def state(self, campaign_id: str, session_id: str) -> GameState:
+        return self.open_session(campaign_id, session_id).state
+
+    def forget(self, campaign_id: str, session_id: str) -> None:
+        """Drop the cached handle so the next access loads from disk as after a restart.
+
+        The session's lock is kept. Call only while no append to that session is in flight.
+        """
+        self._handles.pop((campaign_id, session_id), None)
+
+    # -- writing -------------------------------------------------------------------------------
+
+    def _prepare(
+        self, handle: SessionHandle, event_type: str, clean: dict[str, Any]
+    ) -> tuple[Event, GameState, dict[str, Any]]:
+        """Build the next event (already validated) and the state after it; nothing is written."""
+        if handle.state.status == STATUS_ENDED:
+            raise SessionEndedError("the session has ended")
+        event = Event(seq=handle.last_seq + 1, ts=self.clock(), type=event_type, data=clean)
+        new_state = apply(handle.state, event)
+        return event, new_state, session_record_changes(handle.state, new_state, event)
+
+    def _persist(self, key: SessionKey, event: Event, changes: dict[str, Any]) -> None:
+        """Write the event line, then the ``session.json`` fields it changes (blocking I/O)."""
+        append_event(self.paths.events_file(*key), event)
+        if changes:
+            update_session_record(self.paths, *key, changes)
+
+    @staticmethod
+    def _commit(handle: SessionHandle, event: Event, new_state: GameState) -> None:
+        handle.state = new_state
+        handle.last_seq = event.seq
+
+    async def append(
+        self, campaign_id: str, session_id: str, event_type: str, data: object
+    ) -> Event:
+        """Validate, assign the next ``seq`` under the session lock, write one line, fold it."""
+        clean = validate_event_input(event_type, data)
+        key = (validate_campaign_id(campaign_id), validate_session_id(session_id))
+        async with self._lock_for(key):
+            handle = self._current_handle(key)
+            event, new_state, changes = self._prepare(handle, event_type, clean)
+            write = asyncio.ensure_future(asyncio.to_thread(self._persist, key, event, changes))
+            cancelled = False
+            # Never release the lock while the worker thread may still be writing.
+            while not write.done():
+                try:
+                    await asyncio.wait({write})
+                except asyncio.CancelledError:
+                    cancelled = True
+            error = None if write.cancelled() else write.exception()
+            if error is not None or cancelled or write.cancelled():
+                handle.needs_reload = True
+                if error is not None:
+                    raise error
+                raise asyncio.CancelledError
+            self._commit(handle, event, new_state)
+            return event
+
+    # -- sessions ------------------------------------------------------------------------------
+
+    def open_sessions(self) -> list[SessionKey]:
+        """Sessions not ended, checked against their event logs (loading them if needed)."""
+        return [
+            key
+            for key in find_open_sessions(self.paths)
+            if self.open_session(*key).state.status != STATUS_ENDED
+        ]
+
+    async def create_session(
+        self, campaign_id: str, name: object, options: SessionOptions
+    ) -> dict[str, Any]:
+        """Create the next session of a campaign; refused while any session is open."""
+        validate_campaign_id(campaign_id)
+        async with self._session_lock:
+            read_campaign(self.paths, campaign_id)  # 404 before 409 for an unknown campaign
+            open_now = self.open_sessions()
+            if open_now:
+                cid, sid = open_now[0]
+                raise SessionAlreadyOpenError(f"session {sid} of campaign {cid} is still open")
+            record = await asyncio.to_thread(
+                create_session_files, self.paths, campaign_id, name, options, self.clock()
+            )
+            self.open_session(campaign_id, record["id"])
+            return record
+
+    def current_session(self) -> SessionKey | None:
+        open_sessions = self.open_sessions()
+        return open_sessions[0] if open_sessions else None
+
+    def recover_open_sessions(self) -> list[SessionKey]:
+        """Load every open session at startup so restart recovery runs before any request."""
+        return self.open_sessions()

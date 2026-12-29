@@ -1,0 +1,281 @@
+"""The game state: a pure fold over the session's events.
+
+``fold`` reads no clock and does no I/O. Its output depends only on the events (and an optional
+starting state, which it copies and never mutates), so rebuilding from ``events.jsonl`` always
+gives the same state the server holds in memory.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+from dnd.game.events import EVENT_TYPES, Event
+
+STATUS_LOBBY: Final = "lobby"
+STATUS_PLAYING: Final = "playing"
+STATUS_ENDED: Final = "ended"
+
+
+def _empty_title_detail() -> dict[str, str]:
+    return {"title": "", "detail": ""}
+
+
+@dataclass
+class GameState:
+    """The section 3 game state, plus ``jobs`` (fold-internal; never shown to a client)."""
+
+    status: str = STATUS_LOBBY
+    version: int = 0
+    players: list[dict[str, Any]] = field(default_factory=list)
+    scene: dict[str, str] = field(default_factory=_empty_title_detail)
+    activity: dict[str, str] = field(default_factory=_empty_title_detail)
+    npcs: list[dict[str, str]] = field(default_factory=list)
+    enemies: list[dict[str, str]] = field(default_factory=list)
+    main_image_id: str | None = None
+    pending_images: list[dict[str, Any]] = field(default_factory=list)
+    action_set: dict[str, Any] | None = None
+    steer_notes: list[str] = field(default_factory=list)
+    open_jobs: list[str] = field(default_factory=list)
+    # job_id -> {"purpose", "seat"} for requested pictures that have no result yet.
+    jobs: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The client-facing shape (section 3 of the plan)."""
+        return copy.deepcopy(
+            {
+                "status": self.status,
+                "version": self.version,
+                "players": self.players,
+                "scene": self.scene,
+                "activity": self.activity,
+                "npcs": self.npcs,
+                "enemies": self.enemies,
+                "main_image_id": self.main_image_id,
+                "pending_images": self.pending_images,
+                "action_set": self.action_set,
+                "steer_notes": self.steer_notes,
+                "open_jobs": self.open_jobs,
+            }
+        )
+
+
+def _text(data: dict[str, Any], key: str) -> str:
+    value = data.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def _opt_text(data: dict[str, Any], key: str) -> str | None:
+    value = data.get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def _find_player(state: GameState, seat: str) -> dict[str, Any] | None:
+    for player in state.players:
+        if player["seat"] == seat:
+            return player
+    return None
+
+
+def _session_started(state: GameState, event: Event) -> None:
+    if state.status == STATUS_LOBBY:
+        state.status = STATUS_PLAYING
+
+
+def _session_ended(state: GameState, event: Event) -> None:
+    state.status = STATUS_ENDED
+
+
+def _player_added(state: GameState, event: Event) -> None:
+    seat = _text(event.data, "seat")
+    if not seat or _find_player(state, seat) is not None:
+        return
+    state.players.append(
+        {
+            "seat": seat,
+            "label": _text(event.data, "label"),
+            "character_id": None,
+            "name": None,
+            "avatar_image_id": None,
+        }
+    )
+
+
+def _character_set(state: GameState, event: Event) -> None:
+    player = _find_player(state, _text(event.data, "seat"))
+    if player is None:
+        return
+    player["character_id"] = _opt_text(event.data, "character_id")
+    player["name"] = _opt_text(event.data, "name")
+
+
+def _avatar_approved(state: GameState, event: Event) -> None:
+    player = _find_player(state, _text(event.data, "seat"))
+    if player is None:
+        return
+    player["avatar_image_id"] = _opt_text(event.data, "image_id")
+
+
+def _scene_set(state: GameState, event: Event) -> None:
+    state.scene = {"title": _text(event.data, "title"), "detail": _text(event.data, "detail")}
+
+
+def _activity_set(state: GameState, event: Event) -> None:
+    state.activity = {"title": _text(event.data, "title"), "detail": _text(event.data, "detail")}
+
+
+def _npc_added(state: GameState, event: Event) -> None:
+    state.npcs.append({"name": _text(event.data, "name"), "detail": _text(event.data, "detail")})
+
+
+def _enemy_added(state: GameState, event: Event) -> None:
+    state.enemies.append({"name": _text(event.data, "name"), "detail": _text(event.data, "detail")})
+
+
+def _npc_removed(state: GameState, event: Event) -> None:
+    name = _text(event.data, "name")
+    state.npcs = [n for n in state.npcs if n["name"] != name]
+
+
+def _enemy_removed(state: GameState, event: Event) -> None:
+    name = _text(event.data, "name")
+    state.enemies = [e for e in state.enemies if e["name"] != name]
+
+
+def _no_visible_change(state: GameState, event: Event) -> None:
+    """Suggestions are held by the suggester, not the fold; only ``version`` moves."""
+
+
+def _action_set_shown(state: GameState, event: Event) -> None:
+    raw = event.data.get("choices")
+    choices = [c for c in raw if isinstance(c, str)] if isinstance(raw, list) else []
+    state.action_set = {
+        "id": f"act-{event.seq}",
+        "prompt": _text(event.data, "prompt"),
+        "choices": choices,
+        "for_seat": _opt_text(event.data, "for_seat"),
+        "picks": {},
+    }
+
+
+def _action_picked(state: GameState, event: Event) -> None:
+    current = state.action_set
+    if current is None or current["id"] != event.data.get("action_set_id"):
+        return
+    seat = _text(event.data, "seat")
+    index = event.data.get("choice_index")
+    if not seat or not isinstance(index, int) or isinstance(index, bool):
+        return
+    if 0 <= index < len(current["choices"]):
+        current["picks"][seat] = index
+
+
+def _action_resolved(state: GameState, event: Event) -> None:
+    current = state.action_set
+    if current is not None and current["id"] == event.data.get("action_set_id"):
+        state.action_set = None
+
+
+def _image_requested(state: GameState, event: Event) -> None:
+    job_id = _text(event.data, "job_id")
+    if not job_id or job_id in state.jobs:
+        return
+    state.jobs[job_id] = {
+        "purpose": _text(event.data, "purpose") or "scene",
+        "seat": _opt_text(event.data, "seat"),
+    }
+    state.open_jobs.append(job_id)
+
+
+def _close_job(state: GameState, job_id: str) -> dict[str, Any] | None:
+    meta = state.jobs.pop(job_id, None)
+    if job_id in state.open_jobs:
+        state.open_jobs.remove(job_id)
+    return meta
+
+
+def _image_ready(state: GameState, event: Event) -> None:
+    meta = _close_job(state, _text(event.data, "job_id"))
+    image_id = _text(event.data, "image_id")
+    if meta is None or not image_id:
+        return
+    state.pending_images.append(
+        {"image_id": image_id, "purpose": meta["purpose"], "seat": meta["seat"]}
+    )
+
+
+def _image_failed(state: GameState, event: Event) -> None:
+    _close_job(state, _text(event.data, "job_id"))
+
+
+def _take_pending(state: GameState, image_id: str) -> dict[str, Any] | None:
+    for pending in state.pending_images:
+        if pending["image_id"] == image_id:
+            state.pending_images.remove(pending)
+            return pending
+    return None
+
+
+def _image_approved(state: GameState, event: Event) -> None:
+    image_id = _text(event.data, "image_id")
+    pending = _take_pending(state, image_id)
+    if pending is not None and pending["purpose"] == "scene":
+        state.main_image_id = image_id
+
+
+def _image_rejected(state: GameState, event: Event) -> None:
+    _take_pending(state, _text(event.data, "image_id"))
+
+
+def _steer_note(state: GameState, event: Event) -> None:
+    state.steer_notes.append(_text(event.data, "text"))
+
+
+_Handler = Callable[[GameState, Event], None]
+
+HANDLERS: Final[dict[str, _Handler]] = {
+    "session_started": _session_started,
+    "player_added": _player_added,
+    "character_set": _character_set,
+    "avatar_approved": _avatar_approved,
+    "scene_set": _scene_set,
+    "activity_set": _activity_set,
+    "npc_added": _npc_added,
+    "enemy_added": _enemy_added,
+    "npc_removed": _npc_removed,
+    "enemy_removed": _enemy_removed,
+    "suggestion_offered": _no_visible_change,
+    "suggestion_approved": _no_visible_change,
+    "action_set_shown": _action_set_shown,
+    "action_picked": _action_picked,
+    "action_resolved": _action_resolved,
+    "image_requested": _image_requested,
+    "image_ready": _image_ready,
+    "image_failed": _image_failed,
+    "image_approved": _image_approved,
+    "image_rejected": _image_rejected,
+    "steer_note": _steer_note,
+    "session_ended": _session_ended,
+}
+
+if set(HANDLERS) != set(EVENT_TYPES):  # pragma: no cover - guarded by a test as well
+    raise RuntimeError("state fold must handle exactly the event types in game/events.py")
+
+
+def fold(events: Iterable[Event], start: GameState | None = None) -> GameState:
+    """Apply ``events`` in order to a copy of ``start`` (or an empty state) and return it."""
+    state = copy.deepcopy(start) if start is not None else GameState()
+    for event in events:
+        handler = HANDLERS.get(event.type)
+        if handler is None:
+            raise ValueError(f"unknown event type: {event.type!r}")
+        handler(state, event)
+        state.version = event.seq
+    return state
+
+
+def apply(state: GameState, event: Event) -> GameState:
+    """Return a new state with one more event applied; ``state`` is left unchanged."""
+    return fold((event,), state)
