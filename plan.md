@@ -1,8 +1,8 @@
 # dollhouses-and-dragons - plan (v0: thin full loop)
 
-Status: DRAFT 2026-12-29. Reviewed once (`/plan-review --autofix`, findings in
+Status: READY TO BUILD 2026-12-29. Reviewed (`/plan-review --autofix`, findings in
 `docs/plan-init/plan-review-findings.md`); every finding is folded in below. Operator approved the
-summary and chose a private GitHub repository. Not yet wrapped. No code yet.
+summary and chose a private GitHub repository. Wrapped; issues #1 to #14 created. No code yet.
 
 ## 1. What This Is
 
@@ -505,7 +505,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Create the uv project (Python pinned to 3.12), FastAPI app, `config.py`, and Vite app skeleton with `/parent` and `/child` routes. Implement the folder layout and id rules of section 3, the event types and suggestion kinds, the append-only event log with truncated-line handling, the single locked writer, the pure state fold, restart recovery, the one-open-session rule, and parent routes to create and read campaigns and sessions (auth dependency stubbed until Step 2).
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #1
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** the project skeleton, storage and game core, campaign and session routes, tests.
 - **Files:** `pyproject.toml`, `.python-version`, `src/dnd/main.py`, `src/dnd/app.py`, `src/dnd/config.py`, `src/dnd/storage/paths.py`, `src/dnd/storage/campaigns.py`, `src/dnd/storage/sessions.py`, `src/dnd/storage/eventlog.py`, `src/dnd/game/events.py`, `src/dnd/game/state.py`, `src/dnd/game/engine.py`, `src/dnd/api/campaigns.py`, `src/dnd/api/sessions.py`, `frontend/package.json`, `frontend/vite.config.ts`, `frontend/src/parent/App.tsx`, `frontend/src/child/App.tsx`, `frontend/src/shared/types.ts`, `tests/test_storage.py`, `tests/test_state.py`, `tests/test_api_campaigns.py`
@@ -516,7 +516,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Add `db.py` with the section 3 tables. Copy toybox `core/errors.py`, `auth.py`, `pin.py`, `pin_rate_limit.py`, `bind_guard.py` and `api/auth_dep.py` with the prefix renamed and their database access pointed at `db.py`. Write `api/auth.py` for `/auth/status`, `/auth/pin/setup` (loopback clients only, refused once set) and `/auth/pin/login`. Protect every existing route with the parent token. Make `app.py` serve `frontend/dist` with a single-page fallback. Add the parent PIN setup and login screens.
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #2
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** parent sign-in end to end; a guarded LAN entry point.
 - **Files:** `src/dnd/db.py`, `src/dnd/core/errors.py`, `src/dnd/core/auth.py`, `src/dnd/core/pin.py`, `src/dnd/core/pin_rate_limit.py`, `src/dnd/core/bind_guard.py`, `src/dnd/api/auth.py`, `src/dnd/api/auth_dep.py`, `src/dnd/app.py`, `src/dnd/main.py`, `frontend/src/parent/components/PinSetup.tsx`, `frontend/src/parent/components/PinLogin.tsx`, `frontend/src/shared/api.ts`, `tests/test_auth.py`, `tests/test_bind_guard.py`
@@ -527,7 +527,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Add pairing codes (4 digits, single use, 5 minutes, rate limited with lockout) that yield child tokens bound to the open session and a seat or `party`. Copy toybox `core/pubsub.py`, `ws/envelope.py`, `ws/heartbeat.py`, `ws/server.py`; write `ws/topics.py` with the section 6 topics and per-scope permissions; build the Origin allow-list from `config.py`. Copy the frontend `ws.ts` clients.
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #3
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** child devices can pair and both sides get live change signals.
 - **Files:** `src/dnd/core/pairing.py`, `src/dnd/core/pubsub.py`, `src/dnd/ws/envelope.py`, `src/dnd/ws/heartbeat.py`, `src/dnd/ws/server.py`, `src/dnd/ws/topics.py`, `src/dnd/api/auth.py`, `frontend/src/parent/ws.ts`, `frontend/src/child/ws.ts`, `tests/test_pairing.py`, `tests/test_ws.py`
@@ -538,7 +538,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Build the parent pages for campaign and session setup (with the setup questions, including the optional adventure seed) and the lobby (add players, type or pick character names, show pairing codes, Start). Build `game/views.py` (parent view and the approval-only child view), the players and child routes, the child pairing screen, and the child view with avatar placeholder (initials), name top middle and empty main area; and the party view showing every seat.
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #4
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** players added on the parent page appear by name on paired child screens.
 - **Files:** `src/dnd/api/players.py`, `src/dnd/api/child.py`, `src/dnd/api/sessions.py`, `src/dnd/game/views.py`, `src/dnd/game/engine.py`, `frontend/src/parent/pages/Setup.tsx`, `frontend/src/parent/pages/Lobby.tsx`, `frontend/src/parent/components/PairingCodes.tsx`, `frontend/src/parent/components/PlayerCard.tsx`, `frontend/src/parent/App.tsx`, `frontend/src/child/App.tsx`, `frontend/src/child/components/PairScreen.tsx`, `frontend/src/child/components/SeatHeader.tsx`, `frontend/src/child/components/PartyHeader.tsx`, `tests/test_lobby.py`, `tests/test_child_view.py`
@@ -549,7 +549,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Build the parent Play page: state panel (showing the adventure seed) to set scene and activity and to add or remove NPCs and enemies; action set editor (for everyone or for one seat); picks panel; resolve. Build the child action buttons (large, read aloud, first tap reads, second tap picks; copy toybox `tts.ts` and `wakeLock.ts`) and show the scene title in the main area until a picture exists.
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #5
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** a session playable by typing: scene, cast, action buttons, picks, outcomes.
 - **Files:** `src/dnd/api/play.py`, `src/dnd/game/engine.py`, `frontend/src/parent/pages/Play.tsx`, `frontend/src/parent/components/StatePanel.tsx`, `frontend/src/parent/components/ActionSetEditor.tsx`, `frontend/src/parent/components/PicksPanel.tsx`, `frontend/src/child/components/ActionButtons.tsx`, `frontend/src/child/tts.ts`, `frontend/src/child/wakeLock.ts`, `tests/test_play.py`
@@ -560,7 +560,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Add `ai/proc.py` (run a tool with the prompt on stdin, timeout, whole-process-tree kill on Windows), the `ImageProvider` interface with a fake, and the Codex adapter (`codex.cmd exec --skip-git-repo-check --ephemeral --sandbox workspace-write -C <fresh empty dir> -` with the prompt on stdin, timeout 120 s). Add the background job queue (two at a time), "picture now", magic-byte check and downscale to JPEG, pending-picture approve and reject, the gated `/files` route, and the child main picture. Publish `images.pending` and `notices`.
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #6
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** the parent can request a scene picture, approve it, and the children see it.
 - **Files:** `src/dnd/ai/proc.py`, `src/dnd/ai/providers.py`, `src/dnd/ai/codex_cli.py`, `src/dnd/ai/image_jobs.py`, `src/dnd/ai/prompts.py`, `src/dnd/storage/images.py`, `src/dnd/api/images.py`, `src/dnd/api/files.py`, `frontend/src/parent/components/PendingPictures.tsx`, `frontend/src/parent/components/Notices.tsx`, `frontend/src/child/components/MainPicture.tsx`, `tests/test_proc.py`, `tests/test_image_jobs.py`, `tests/test_files_gate.py`
@@ -571,7 +571,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Add avatar requests per seat from the character name or an uploaded reference picture (at most 15 MB; try `codex exec -i <FILE>`, fall back to a text description), with approve or redo on the parent page and the approved avatar shown on child screens and saved for the character. Add the scene picture timer (the session's `picture_interval_s`; skips when scene, activity and cast are unchanged since the last request).
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #7
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** approved avatars on child screens; scene pictures that arrive on their own.
 - **Files:** `src/dnd/api/players.py`, `src/dnd/ai/image_jobs.py`, `src/dnd/ai/prompts.py`, `src/dnd/game/engine.py`, `frontend/src/parent/components/AvatarApproval.tsx`, `frontend/src/parent/components/PlayerCard.tsx`, `frontend/src/child/components/SeatHeader.tsx`, `tests/test_avatars.py`, `tests/test_picture_timer.py`
@@ -582,7 +582,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Copy the toybox audio modules (`capture`, `ring_buffer`, `vad`, `stt`, `devices`; remove the metrics import). Write the pipeline: each utterance is appended to `transcript.jsonl`, published on `transcript`, and kept in a rolling buffer. Honor the session's whisper option and `DND_DISABLE_AUDIO=1`. Add `scripts/fetch_models.py` for the Silero VAD model. Show the live transcript on the parent page; report microphone and model problems on `notices`.
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #8
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** live transcript on the parent page during a session.
 - **Files:** `src/dnd/audio/capture.py`, `src/dnd/audio/ring_buffer.py`, `src/dnd/audio/vad.py`, `src/dnd/audio/stt.py`, `src/dnd/audio/devices.py`, `src/dnd/audio/pipeline.py`, `src/dnd/app.py`, `scripts/fetch_models.py`, `frontend/src/parent/components/TranscriptPane.tsx`, `tests/test_audio_pipeline.py`
@@ -593,7 +593,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Add the `TextProvider` interface with a fake and the Claude adapter (`claude -p --model haiku --tools "" --strict-mcp-config --no-session-persistence --setting-sources project`, prompt on stdin, empty temporary working folder, timeout 60 s, never `--bare`; try `--output-format json --json-schema`, fall back to extracting JSON from text). Build the suggester: batch call every `SUGGEST_INTERVAL_S` and right after a steering note; strict validation against the one kind list; drip one every `DRIP_INTERVAL_S`; expire after `SUGGESTION_TTL_S`; approval applies the suggestion to the state (scene, activity, NPC, enemy, action set; in the lobby, `character` for a seat). Add the approve and steer routes and publish `suggestions`.
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #9
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** suggestions offered, expired and applied through the API.
 - **Files:** `src/dnd/ai/claude_cli.py`, `src/dnd/ai/suggester.py`, `src/dnd/ai/prompts.py`, `src/dnd/ai/providers.py`, `src/dnd/api/play.py`, `src/dnd/game/engine.py`, `src/dnd/app.py`, `tests/test_suggester.py`, `tests/test_claude_cli.py`
@@ -604,7 +604,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Build the suggestion strip (cards appear as they are released, show a countdown, vanish at expiry, one tap approves), the lobby's character-name suggestion on the player card, and the steering note box.
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #10
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** the parent approves suggestions and steers from the Play page.
 - **Files:** `frontend/src/parent/components/SuggestionStrip.tsx`, `frontend/src/parent/components/ApprovalCard.tsx`, `frontend/src/parent/components/SteerBox.tsx`, `frontend/src/parent/components/PlayerCard.tsx`, `frontend/src/parent/pages/Play.tsx`, `frontend/src/parent/pages/Lobby.tsx`
@@ -615,7 +615,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Implement End session as re-runnable sub-steps: write `summary.md` with the text provider (a plain event digest if the provider fails), update `campaign.json` `story_so_far`, save characters and avatars to the campaign, delete pictures never approved, revoke the session's child tokens, then append `session_ended` last; a second End is a no-op. A new session in the same campaign offers the saved characters in the lobby and gives the suggester the story so far. Add the Ended page.
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #11
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** a saved session and a second session that continues it.
 - **Files:** `src/dnd/ai/summarizer.py`, `src/dnd/api/sessions.py`, `src/dnd/game/engine.py`, `src/dnd/storage/campaigns.py`, `src/dnd/ai/prompts.py`, `frontend/src/parent/pages/Ended.tsx`, `frontend/src/parent/pages/Lobby.tsx`, `tests/test_end_session.py`
@@ -626,7 +626,7 @@ Appendix lists known transitive dependencies.
 - **Problem:** Write `scripts/launch.ps1` (ASCII only: finds the LAN address, sets `DND_LAN_IP`, builds the frontend, starts the server on the LAN address), `scripts/smoke_real.py` (starts the app with audio disabled and the real providers; runs one cycle: campaign, session, player, pair a child token, one real suggestion batch, one real picture, approve, check the child view and the gated file, end; exits non-zero on any failure) and `scripts/replay_transcript.py` (feeds a text file through the pipeline at a set pace). Write the README: first-run steps, firewall note, privacy rules and disclosure, where Codex leaves picture copies, how to stop and reset the PIN. Add a synthetic sample transcript.
 - **Type:** code
 - **Status:** pending
-- **Issue:**
+- **Issue:** #12
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** one command to start; one command that proves the real loop works.
 - **Files:** `scripts/launch.ps1`, `scripts/smoke_real.py`, `scripts/replay_transcript.py`, `README.md`, `LICENSE`, `tests/fixtures/sample_session.txt`
@@ -638,7 +638,7 @@ Appendix lists known transitive dependencies.
 
 ### Step M1: Observation run (15 minutes, real providers, no children)
 - **Source step:** Step 12
-- **Issue:**
+- **Issue:** #13
 - **Commands:**
   ```powershell
   cd <repo>
@@ -663,7 +663,7 @@ Problems found in M1 that would spoil play are fixed before M2.
 
 ### Step M2: Play test with the children
 - **Source step:** whole plan
-- **Issue:**
+- **Issue:** #14
 - **Commands:**
   ```powershell
   cd <repo>
