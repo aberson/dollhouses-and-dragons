@@ -19,8 +19,7 @@ import { addNotice, Notices, parseNotice } from "./components/Notices";
 import type { NoticeItem } from "./components/Notices";
 import { PinLogin } from "./components/PinLogin";
 import { PinSetup } from "./components/PinSetup";
-import { SettingsPanel } from "./components/SettingsPanel";
-import { TranscriptPane } from "./components/TranscriptPane";
+import { ParentControls } from "./components/ParentControls";
 import { Lobby } from "./pages/Lobby";
 import { Play } from "./pages/Play";
 import { Setup } from "./pages/Setup";
@@ -126,16 +125,9 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   const sessionKey = view ? view.campaign.id + "/" + view.session.id : "setup";
   const banner = (
     <>
-      <SettingsPanel
-        key={"settings/" + sessionKey}
-        api={api}
-        sessionOpen={!!view}
-        onSaved={refreshTranscript}
-      />
-      {view && view.session.options.whisper && (
-        <TranscriptPane key={view.campaign.id + "/" + view.session.id} api={api}
-          sid={view.session.id} revision={transcriptRevision} />
-      )}
+      <ParentControls key={sessionKey} api={api} sessionOpen={!!view}
+        transcriptSessionId={view?.session.options.whisper ? view.session.id : undefined}
+        revision={reloads + transcriptRevision} />
       <Notices notices={notices} onDismiss={dismissNotice} />
       {error !== null && page !== "error" ? (
         <p role="alert" data-testid="session-refresh-error" style={{ color: "#c0392b" }}>

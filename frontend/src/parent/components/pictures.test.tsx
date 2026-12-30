@@ -102,10 +102,12 @@ it("refreshes the parent transcript when a speech message arrives", async () => 
   const current = view();
   current.session.options.whisper = true;
   let lines: { ts: string; text: string; confidence: number }[] = [];
+  let paused = false;
   fakeServer(routes({
     "GET /api/sessions/current": () => json(200, current),
+    "GET /api/settings": () => json(200, { values: { mic_paused: paused } }),
     "GET /api/sessions/session-001/transcript": () => json(200, {
-      status: "Listening", mic_paused: false, lines,
+      status: paused ? "Not listening" : "Listening", mic_paused: paused, lines,
     }),
   }));
   render(<ParentApp />);
@@ -114,6 +116,10 @@ it("refreshes the parent transcript when a speech message arrives", async () => 
   lines = [{ ts: "2026-12-29T18:00:00Z", text: "Find the glowbim", confidence: 0.8 }];
   envelope("transcript", lines[0]!);
   expect(await screen.findByText("Find the glowbim")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Pause microphone" }).getAttribute("aria-pressed")).toBe("false");
+  paused = true;
+  envelope("notices", { level: "info", source: "mic", message: "Microphone paused elsewhere." });
+  expect((await screen.findByRole("button", { name: "Resume microphone" })).getAttribute("aria-pressed")).toBe("true");
 });
 
 describe("Pictures on the Play page", () => {
