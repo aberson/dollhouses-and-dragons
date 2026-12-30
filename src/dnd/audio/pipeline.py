@@ -85,7 +85,7 @@ class AudioPipeline:
                         {"level": "info", "source": "mic", "message": self.status},
                     )
                 return
-            if self._worker is None:
+            if self._worker is None or self._worker.done():
                 self.status = "Starting microphone"
                 self._worker = asyncio.create_task(self._listen(key))
 

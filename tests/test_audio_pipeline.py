@@ -159,14 +159,16 @@ def test_recovered_session_honors_persistent_pause(client, settings, authorize, 
     assert capture.stopped.is_set()
 
 
-def test_microphone_open_failure_is_a_notice(client, valid_options):
+def test_microphone_open_failure_warns_and_next_refresh_restarts_listening(client, valid_options):
     class Unavailable(Capture):
         async def start(self):
             raise OSError("no microphone")
 
     audio = client.app.state.audio
     audio.disabled = False
-    audio.capture_factory = lambda _: Unavailable()
+    recovered = Capture()
+    attempts = iter((Unavailable(), recovered))
+    audio.capture_factory = lambda _: next(attempts)
     audio.recognizer_factory = lambda _: Recognizer()
     with authed(client, client.headers["X-Dnd-Token"], ["notices"]) as ws:
         open_session(client, options=valid_options)
@@ -174,4 +176,11 @@ def test_microphone_open_failure_is_a_notice(client, valid_options):
             "level": "warn",
             "source": "mic",
             "message": "Not listening. Check microphone and models.",
+        }
+        client.put("/api/settings", json={"mic_paused": False}).raise_for_status()
+        assert recovered.started.wait(3)
+        assert ws.receive_json()["payload"] == {
+            "level": "info",
+            "source": "mic",
+            "message": "Listening",
         }
