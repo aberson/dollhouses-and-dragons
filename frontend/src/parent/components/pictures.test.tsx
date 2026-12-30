@@ -327,7 +327,7 @@ it("uploads the selected avatar reference and approves or redoes the lobby previ
       return json(202, { job_id: "job-7", version: 7 });
     },
     [`GET ${FILES}/${IMG_A}`]: () => picture(),
-    [`POST ${decision}/reject`]: () => json(200, { version: 8 }),
+    [`POST ${upload}?redo=${IMG_A}`]: () => json(202, { version: 8 }),
     [`POST ${decision}/approve`]: () => {
       current.state.pending_images = [];
       current.state.players[0]!.avatar_image_id = IMG_A;
@@ -345,9 +345,32 @@ it("uploads the selected avatar reference and approves or redoes the lobby previ
   expect(first.headers.get("X-Dnd-Token")).toBe(TOKEN);
   expect(first.headers.has("Content-Type")).toBe(false);
   await user.click(redo);
-  await waitFor(() => expect(callsTo(calls, "POST", upload)).toHaveLength(2));
-  expect(callsTo(calls, "POST", `${decision}/reject`)).toHaveLength(1);
+  await waitFor(() => expect(callsTo(calls, "POST", `${upload}?redo=${IMG_A}`)).toHaveLength(1));
   await user.click(screen.getByRole("button", { name: "Approve avatar" }));
   const approved = await screen.findByAltText("Approved avatar");
   expect(approved.getAttribute("src")).toMatch(/^blob:/);
+});
+
+it("disables generation for the seat with an open avatar job", async () => {
+  const current = view([]);
+  current.state.status = "lobby";
+  current.open_avatar_seats = ["p1"];
+  fakeServer(routes({ "GET /api/sessions/current": () => json(200, current) }));
+  render(<ParentApp />);
+  const button = await screen.findByRole("button", { name: "Make avatar" });
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("requests a retained-reference redo from the play page", async () => {
+  const current = view([{ image_id: IMG_A, purpose: "avatar", seat: "p1" }]);
+  const redo = `/api/sessions/session-001/players/p1/avatar?redo=${IMG_A}`;
+  const calls = fakeServer(routes({
+    "GET /api/sessions/current": () => json(200, current),
+    [`GET ${FILES}/${IMG_A}`]: () => picture(),
+    [`POST ${redo}`]: () => json(202, { version: 10 }),
+  }));
+  render(<ParentApp />);
+  await userEvent.click(await screen.findByRole("button", { name: "Redo avatar" }));
+  expect(callsTo(calls, "POST", redo)).toHaveLength(1);
+  expect(callsTo(calls, "POST", redo)[0]!.body).toBeUndefined();
 });

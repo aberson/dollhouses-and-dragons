@@ -55,6 +55,11 @@ MAX_NAME_LENGTH: Final = 100
 # Pictures (plan sections 3, 4 and 8). Picture jobs run in the background, at most
 # ``IMAGE_JOB_CONCURRENCY`` at once; a request is refused (409 ``image_queue_full``) while
 # ``MAX_OPEN_IMAGE_JOBS`` jobs (running plus waiting) are open in the session.
+MAX_REFERENCE_BYTES: Final = 15 * 1024 * 1024
+MULTIPART_OVERHEAD_BYTES: Final = 8192
+AVATAR_IMAGE_EDGE: Final = 512
+READ_RETRY_DELAYS_S: Final = (0.1, 0.2, 0.4, 0.8, 1.5, 2.0)
+PICTURE_TIMER_PERIOD_S: Final = 1
 IMAGE_JOB_CONCURRENCY: Final = 2
 # Room for the shelf's pre-generation (up to 12 pictures) plus scene pictures and avatars.
 MAX_OPEN_IMAGE_JOBS: Final = 24

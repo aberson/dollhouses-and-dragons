@@ -182,6 +182,11 @@ class DataPaths:
     def sessions_dir(self, campaign_id: str) -> Path:
         return self._join(CAMPAIGNS_DIRNAME, validate_campaign_id(campaign_id), SESSIONS_DIRNAME)
 
+    def avatar_reference(self, campaign_id: str, session_id: str, name: str) -> Path:
+        if not re.fullmatch(r"avatar-ref-[0-9a-f]{32}\.jpg", name):
+            raise InvalidIdError("invalid avatar reference")
+        return self._session_child(campaign_id, session_id, name)
+
     def session_dir(self, campaign_id: str, session_id: str) -> Path:
         return self._join(
             CAMPAIGNS_DIRNAME,

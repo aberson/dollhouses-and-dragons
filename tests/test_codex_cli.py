@@ -419,8 +419,8 @@ def test_no_usable_picture_is_described_in_the_error(
     with pytest.raises(ImageProviderError) as info:
         CodexImageProvider(executable=tool).generate("x", job_dir, threading.Event())
     assert info.value.reason == "no_picture"
-    assert "picture.png (not readable: Access is denied)" in str(info.value)
-    assert "notes (folder)" in str(info.value)
+    assert "picture.png: denied after 5s" in str(info.value)
+    assert "current account owns file=" in str(info.value)
     monkeypatch.undo()
     assert describe_job_dir(tmp_path / "missing").startswith("the job folder cannot be listed")
 
@@ -459,3 +459,14 @@ def test_picture_read_retries_are_bounded(
     else:
         assert provider.generate("portrait", job_dir, threading.Event()) == path
         assert waits == [0.1, 0.2]
+
+
+@pytest.mark.parametrize("attached", [True, False])
+def test_adapter_forwards_only_a_present_reference(job_dir, tmp_path, codex_home, attached):
+    tool, record = _picture_tool(tmp_path)
+    if attached:
+        Image.new("RGB", (24, 24)).save(job_dir / "reference.jpg")
+    provider = CodexImageProvider(executable=tool)
+    provider.generate("portrait", job_dir, threading.Event())
+    args = json.loads(record.read_text())["args"]
+    assert args[args.index("-C") + 2 :] == (["-i", "reference.jpg", "-"] if attached else ["-"])

@@ -55,7 +55,7 @@ from dnd.ai.providers import (
     ImageProviderError,
 )
 from dnd.config import CODEX_IMAGE_TIMEOUT_S
-from dnd.storage.images import read_picture_bytes, sniff_image_type
+from dnd.storage.images import denied_message, read_picture_bytes, sniff_image_type
 
 log = logging.getLogger(__name__)
 
@@ -329,9 +329,7 @@ class CodexImageProvider:
         try:
             picture = find_job_picture(folder)
         except PermissionError as exc:
-            raise ImageProviderError(
-                REASON_NO_PICTURE, f"{exc}; {describe_job_dir(folder)}"
-            ) from exc
+            raise ImageProviderError(REASON_NO_PICTURE, denied_message(exc)) from exc
         if picture is None:
             contents = describe_job_dir(folder)
             log.warning("codex exec made no usable picture: %s", contents)

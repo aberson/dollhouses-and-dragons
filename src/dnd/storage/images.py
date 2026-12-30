@@ -31,6 +31,7 @@ import logging
 import os
 import secrets
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Final
@@ -41,6 +42,7 @@ from dnd.config import (
     IMAGE_JPEG_QUALITY,
     MAX_SOURCE_IMAGE_BYTES,
     MAX_SOURCE_IMAGE_PIXELS,
+    READ_RETRY_DELAYS_S,
     SCENE_IMAGE_MAX_EDGE,
 )
 from dnd.storage.paths import IMAGE_ID_RE
@@ -82,17 +84,27 @@ def image_id_for(jpeg: bytes) -> str:
 
 
 def _denied_details(path: Path) -> str:
-    if os.name != "nt":
-        return f"owner={path.stat().st_uid}; read access denied"
+    if sys.platform != "win32":
+        owner = path.stat().st_uid == os.geteuid()
+        return f"current account owns file={owner}; read access={os.access(path, os.R_OK)}"
+
+    # ACL entries are ordered by precedence. Check the single ReadData right for this
+    # token, and emit only booleans. The path is passed as data through the environment.
+    script = (
+        "$ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); "
+        "$sid=[Security.Principal.SecurityIdentifier]; "
+        "$acl=Get-Acl -LiteralPath $env:DND_DIAGNOSTIC_FILE; "
+        "$owner=$acl.GetOwner($sid) -eq $id.User; $read=$false; "
+        "foreach($r in $acl.GetAccessRules($true,$true,$sid)){ "
+        "if(($r.PropagationFlags -band 2) -or -not ($r.FileSystemRights -band 1)){continue}; "
+        "if($r.IdentityReference -eq $id.User -or $id.Groups.Contains($r.IdentityReference)){ "
+        "$read=$r.AccessControlType -eq 'Allow'; break }}; "
+        "Write-Output $owner; Write-Output $read"
+    )
+    owner_text = read_text = "unknown"
     try:
-        owner = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "(Get-Acl -LiteralPath $env:DND_DIAGNOSTIC_FILE).Owner",
-            ],
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
             env={**os.environ, "DND_DIAGNOSTIC_FILE": str(path)},
             capture_output=True,
             text=True,
@@ -100,31 +112,37 @@ def _denied_details(path: Path) -> str:
             timeout=2,
             check=False,
         )
-        acl = subprocess.run(
-            ["icacls.exe", str(path)],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=2,
-            check=False,
-        )
-        details = f"owner={owner.stdout.strip()}; read access denied; ACL={acl.stdout.strip()}"
-        return details.replace(str(Path.home()), "%USERPROFILE%")
+        flags = result.stdout.strip().lower().splitlines()
+        if (
+            result.returncode == 0
+            and len(flags) == 2
+            and all(v in ("true", "false") for v in flags)
+        ):
+            owner_text, read_text = ["yes" if v == "true" else "no" for v in flags]
     except (OSError, subprocess.TimeoutExpired):
-        return "read access denied; owner/ACL unavailable"
+        pass
+    return f"current account owns file={owner_text}; read access={read_text}"
+
+
+class PictureReadDenied(PermissionError):
+    """A bounded read failure with a job-relative filename and privacy-safe diagnostics."""
+
+
+def denied_message(exc: PermissionError) -> str:
+    return str(exc) if isinstance(exc, PictureReadDenied) else "picture file access denied"
 
 
 def read_picture_bytes(path: Path, size: int) -> bytes:
     """A tool or scanner can briefly keep a newly generated file open exclusively."""
     waited = 0.0
-    delays = (0.1, 0.2, 0.4, 0.8, 1.5, 2.0)
+    delays = READ_RETRY_DELAYS_S
     for attempt in range(len(delays) + 1):
         try:
             with path.open("rb") as handle:
                 return handle.read(size)
         except PermissionError as exc:
             if attempt == len(delays):
-                raise PermissionError(
+                raise PictureReadDenied(
                     f"{path.name}: denied after {waited:g}s; {_denied_details(path)}"
                 ) from exc
             delay = delays[attempt]

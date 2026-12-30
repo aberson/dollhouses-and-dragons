@@ -71,16 +71,24 @@ from dnd.ai.providers import (
 )
 from dnd.api.play import require_playing
 from dnd.config import (
+    AVATAR_IMAGE_EDGE,
     IMAGE_JOB_CONCURRENCY,
     IMAGE_JOB_SHUTDOWN_GRACE_S,
     MAX_OPEN_IMAGE_JOBS,
+    PICTURE_TIMER_PERIOD_S,
     SCENE_IMAGE_MAX_EDGE,
 )
-from dnd.core.errors import AppError, ImageQueueFullError
+from dnd.core.errors import AppError, ImageNotPendingError, ImageQueueFullError
 from dnd.game.engine import Engine
 from dnd.game.events import Event
 from dnd.game.state import GameState
-from dnd.storage.images import BadPictureError, delete_picture, store_picture, sweep_staging
+from dnd.storage.images import (
+    BadPictureError,
+    delete_picture,
+    denied_message,
+    store_picture,
+    sweep_staging,
+)
 from dnd.storage.paths import DataPaths, validate_job_id
 from dnd.storage.picture_settings import picture_values
 from dnd.storage.sessions import read_session
@@ -350,30 +358,73 @@ class ImageJobQueue:
         return [("image_requested", {"job_id": job_id, "purpose": PURPOSE_SCENE, "prompt": prompt})]
 
     async def request_avatar(
-        self, campaign_id: str, session_id: str, seat: str, reference: bytes | None
+        self,
+        campaign_id: str,
+        session_id: str,
+        seat: str,
+        reference: bytes | None,
+        *,
+        redo: str | None = None,
     ) -> Event:
+        key = campaign_id, session_id
+        handle = await self.engine.load(*key)
+        original = handle.state.avatar_references.get(seat) if redo else None
+        if original and reference is None:
+            try:
+                reference = await asyncio.to_thread(
+                    self.engine.paths.avatar_reference(*key, original).read_bytes
+                )
+            except FileNotFoundError as exc:
+                raise ImageNotPendingError("This avatar reference has already changed") from exc
+        name = f"avatar-ref-{secrets.token_hex(16)}.jpg" if reference is not None else None
+
         def decide(state: GameState) -> Sequence[tuple[str, object]]:
             player = next((p for p in state.players if p["seat"] == seat), None)
             if not player or not player["name"]:
                 raise AppError("Set a character first", code="character_required", status=409)
             if len(state.open_jobs) >= self.max_open:
                 raise ImageQueueFullError("Wait for a picture to finish")
-            return [
-                (
-                    "image_requested",
-                    {
-                        "purpose": "avatar",
-                        "job_id": job_id_for(state.version + 1),
-                        "seat": seat,
-                        "prompt": avatar_picture_prompt(player["name"]),
-                    },
-                )
+            if any(j["purpose"] == "avatar" and j["seat"] == seat for j in state.jobs.values()):
+                raise AppError("This avatar is being made", code="avatar_in_progress", status=409)
+            pending = [
+                p["image_id"]
+                for p in state.pending_images
+                if p["purpose"] == "avatar" and p["seat"] == seat
             ]
+            events: list[tuple[str, object]] = []
+            if redo is not None:
+                if redo not in pending or state.avatar_references.get(seat) != original:
+                    raise ImageNotPendingError("This avatar has already changed")
+                events.append(("image_rejected", {"image_id": redo}))
+                pending.remove(redo)
+            if pending:
+                raise AppError("Decide the pending avatar first", code="avatar_pending", status=409)
+            data = {
+                "purpose": "avatar",
+                "job_id": job_id_for(state.version + len(events) + 1),
+                "seat": seat,
+                "prompt": avatar_picture_prompt(player["name"]),
+            }
+            if name:
+                data["reference"] = name
+            events.append(("image_requested", data))
+            return events
 
         if self._stopping:
             raise AppError("the server is stopping", code="server_stopping", status=503)
-        events = await self.engine.transact(campaign_id, session_id, decide)
-        return self._start_job(campaign_id, session_id, events[-1], reference)
+        path = self.engine.paths.avatar_reference(*key, name) if name else None
+        try:
+            if path is not None and reference is not None:
+                await asyncio.to_thread(path.write_bytes, reference)
+            events = await self.engine.transact(*key, decide)
+        except AppError:
+            if path:
+                await asyncio.to_thread(path.unlink, missing_ok=True)
+            raise
+        result = self._start_job(*key, events[-1], reference)
+        if redo:
+            await self._delete_if_unreferenced(key, redo)
+        return result
 
     async def request_scene(self, campaign_id: str, session_id: str) -> Event:
         """Append ``image_requested`` for a scene picture and start its job in the background."""
@@ -440,14 +491,16 @@ class ImageJobQueue:
 
     async def run_timer(self) -> None:
         while True:
-            await asyncio.sleep(1)
+            await asyncio.sleep(PICTURE_TIMER_PERIOD_S)
             try:
                 await self.tick()
             except Exception:
                 log.exception("picture timer could not check the current session")
 
     def _work(self, job: _Job) -> str:
-        """The blocking part of a job (worker thread): returns the stored image id."""
+        """Store one result. Retry once from the name only for an attached reference on
+        tool failure or missing output. Timeout and cancellation end the job immediately.
+        """
         images_dir = self.engine.paths.images_dir(job.campaign_id, job.session_id)
         job_dir = make_job_dir(self.work_root, job.job_id)
         run_dir = job_run_dir(job_dir)
@@ -474,10 +527,12 @@ class ImageJobQueue:
                 raise ImageProviderError(REASON_NO_PICTURE, "the picture is outside the job folder")
             try:
                 return store_picture(
-                    produced, images_dir, max_edge=512 if job.avatar else self.max_edge
+                    produced,
+                    images_dir,
+                    max_edge=AVATAR_IMAGE_EDGE if job.avatar else self.max_edge,
                 )
             except PermissionError as exc:
-                raise ImageProviderError(REASON_NO_PICTURE, str(exc)) from exc
+                raise ImageProviderError(REASON_NO_PICTURE, denied_message(exc)) from exc
         finally:
             try:
                 remove_job_dir(job_dir, self.work_root)

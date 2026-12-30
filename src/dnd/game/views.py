@@ -167,6 +167,9 @@ def build_parent_view(
     """
     campaign = read_campaign(paths, campaign_id)
     session = read_session(paths, campaign_id, session_id)
+    open_avatars = sorted(
+        j["seat"] for j in state.jobs.values() if j["purpose"] == "avatar" and j["seat"]
+    )
     return {
         "campaign": {"id": campaign_id, "name": campaign.get("name", campaign_id)},
         "session": {
@@ -179,6 +182,7 @@ def build_parent_view(
         "story_so_far": campaign.get("story_so_far", ""),
         "saved_characters": saved_characters,
         "paired_seats": sorted(paired_seats),
+        "open_avatar_seats": open_avatars,
     }
 
 

@@ -45,6 +45,7 @@ class GameState:
     action_set: dict[str, Any] | None = None
     steer_notes: list[str] = field(default_factory=list)
     last_picture_subject: tuple[object, ...] | None = None
+    avatar_references: dict[str, str] = field(default_factory=dict)
     avatar_characters: dict[str, str] = field(default_factory=dict)
     open_jobs: list[str] = field(default_factory=list)
     # job_id -> {"purpose", "seat"} for requested pictures that have no result yet.
@@ -109,6 +110,7 @@ def _session_started(state: GameState, event: Event) -> None:
 
 def _session_ended(state: GameState, event: Event) -> None:
     state.status = STATUS_ENDED
+    state.avatar_references.clear()
 
 
 def _player_added(state: GameState, event: Event) -> None:
@@ -132,6 +134,7 @@ def _character_set(state: GameState, event: Event) -> None:
         return
     if player["character_id"] != _opt_text(event.data, "character_id"):
         player["avatar_image_id"] = None
+        state.avatar_references.pop(player["seat"], None)
     player["character_id"] = _opt_text(event.data, "character_id")
     player["name"] = _opt_text(event.data, "name")
 
@@ -217,6 +220,9 @@ def _image_requested(state: GameState, event: Event) -> None:
         player = _find_player(state, _text(event.data, "seat"))
         if player is not None:
             state.jobs[job_id]["character_id"] = player["character_id"]
+            reference = _opt_text(event.data, "reference")
+            if reference:
+                state.avatar_references[player["seat"]] = reference
     state.open_jobs.append(job_id)
 
 
@@ -240,12 +246,16 @@ def _image_ready(state: GameState, event: Event) -> None:
 
 
 def _image_failed(state: GameState, event: Event) -> None:
-    _close_job(state, _text(event.data, "job_id"))
+    job = _close_job(state, _text(event.data, "job_id"))
+    if job and job["purpose"] == "avatar":
+        state.avatar_references.pop(job["seat"], None)
 
 
 def _take_pending(state: GameState, image_id: str) -> dict[str, Any] | None:
     for pending in state.pending_images:
         if pending["image_id"] == image_id:
+            if pending["purpose"] == "avatar":
+                state.avatar_references.pop(pending["seat"], None)
             state.avatar_characters.pop(image_id, None)
             state.pending_images.remove(pending)
             return pending

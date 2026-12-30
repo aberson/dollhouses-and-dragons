@@ -22,18 +22,20 @@ once cannot take the same seat or the same character. Each appended event publis
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Final
 
-from fastapi import APIRouter, Depends, UploadFile, status
+from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 from dnd.api.auth_dep import Parent, require_parent
 from dnd.api.deps import EngineDep
 from dnd.api.images import ImageJobsDep
 from dnd.api.sessions import SessionId, open_session_key
-from dnd.config import MAX_PLAYERS
+from dnd.config import AVATAR_IMAGE_EDGE, MAX_PLAYERS, MAX_REFERENCE_BYTES, MULTIPART_OVERHEAD_BYTES
 from dnd.core.errors import (
     AppError,
     CharacterTakenError,
@@ -228,6 +230,67 @@ async def post_character(
     return {"version": events[-1].seq}
 
 
+def _too_large() -> AppError:
+    return AppError("Reference exceeds 15 MB", code="reference_too_large", status=413)
+
+
+class _AvatarForm(MultiPartParser):
+    """One file with a bounded payload; stop before an oversize part is spooled."""
+
+    file_bytes = 0
+
+    def on_part_data(self, data: bytes, start: int, end: int) -> None:
+        self.file_bytes += end - start
+        if self.file_bytes > MAX_REFERENCE_BYTES:
+            raise _too_large()
+        super().on_part_data(data, start, end)
+
+
+async def _avatar_reference(request: Request) -> bytes | None:
+    limit = MAX_REFERENCE_BYTES + MULTIPART_OVERHEAD_BYTES
+    length = request.headers.get("content-length")
+    if length is not None:
+        if not length.isascii() or not length.isdecimal() or len(length) > 18:
+            raise AppError("Invalid body length", code="invalid_reference", status=400)
+        if int(length) > limit:
+            raise _too_large()
+
+    async def bounded_stream() -> AsyncGenerator[bytes, None]:
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > limit:
+                raise _too_large()
+            yield chunk
+
+    if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        async for chunk in bounded_stream():
+            if chunk:
+                raise AppError("Expected multipart form data", code="invalid_reference", status=415)
+        return None
+    try:
+        form = await _AvatarForm(
+            request.headers, bounded_stream(), max_files=1, max_fields=0
+        ).parse()
+    except MultiPartException as exc:
+        raise AppError("Invalid multipart form", code="invalid_reference", status=400) from exc
+    try:
+        if not form:
+            return None
+        file = form.get("reference")
+        if not isinstance(file, UploadFile):
+            raise AppError("Expected a reference image", code="invalid_reference", status=415)
+        return await asyncio.to_thread(
+            downscale_to_jpeg, await file.read(), max_edge=AVATAR_IMAGE_EDGE
+        )
+    except BadPictureError as exc:
+        raise AppError(
+            "Use a PNG, JPEG or WebP image", code="invalid_reference", status=415
+        ) from exc
+    finally:
+        await form.close()
+
+
 @router.post("/{sid}/players/{seat}/avatar", status_code=status.HTTP_202_ACCEPTED)
 async def post_avatar(
     session_id: SessionId,
@@ -235,22 +298,12 @@ async def post_avatar(
     _: Parent,
     engine: EngineDep,
     jobs: ImageJobsDep,
-    reference: UploadFile | None = None,
+    request: Request,
+    redo: str | None = None,
 ) -> dict[str, Any]:
     cid, sid = await asyncio.to_thread(open_session_key, engine, session_id)
-    jpeg = None
-    if reference is not None:
-        limit = 15 * 1024 * 1024
-        data = await reference.read(limit + 1)
-        if len(data) > limit:
-            raise AppError("Reference exceeds 15 MB", code="reference_too_large", status=413)
-        try:
-            jpeg = await asyncio.to_thread(downscale_to_jpeg, data, max_edge=512)
-        except BadPictureError as exc:
-            raise AppError(
-                "Use a PNG, JPEG or WebP image", code="invalid_reference", status=415
-            ) from exc
-    event = await jobs.request_avatar(cid, sid, seat, jpeg)
+    jpeg = await _avatar_reference(request)
+    event = await jobs.request_avatar(cid, sid, seat, jpeg, redo=redo)
     return {"job_id": event.data["job_id"], "version": event.seq}
 
 

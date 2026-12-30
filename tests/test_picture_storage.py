@@ -207,3 +207,10 @@ def test_storing_a_temporarily_locked_output_retries_before_downscaling(tmp_path
     image = store_picture(source, tmp_path / "images", max_edge=512)
     assert waits == [0.1]
     assert Image.open(tmp_path / "images" / image).size == (512, 256)
+
+
+def test_untrusted_permission_error_text_is_not_logged():
+    from dnd.storage.images import denied_message
+
+    error = PermissionError("FixtureMachine/FixtureAccount")
+    assert denied_message(error) == "picture file access denied"

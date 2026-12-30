@@ -696,6 +696,24 @@ def test_c13_an_unfinished_job_fails_on_restart_and_its_leftovers_are_removed(
     with local_client(app, client=LOOPBACK) as parent:
         parent.headers[TOKEN_HEADER] = _parent_token(app, now)
         cid, sid = _start_playing(parent)
+        # These names are each protected by a distinct event reference. Include an older
+        # approved scene so keeping just the current main image is insufficient.
+        approved = []
+        for _ in range(2):
+            image = _make_one(parent, app, sid)
+            parent.post(f"/api/sessions/{sid}/images/{image}/approve").raise_for_status()
+            approved.append(image)
+        pending = _make_one(parent, app, sid)
+        avatar = "img-123456789abc.jpg"
+        (app.state.engine.paths.images_dir(cid, sid) / avatar).write_bytes(b"saved")
+        append_event(
+            parent,
+            cid,
+            sid,
+            "avatar_approved",
+            {"character_id": "captain-pebble", "seat": "p1", "image_id": avatar},
+        )
+        kept = {*approved, pending, avatar}
         # As a crashed server leaves things: a requested picture with no result (its job never
         # recorded), a half-written staging file and a job folder with contents.
         seq = _state(parent)["version"] + 1
@@ -720,12 +738,14 @@ def test_c13_an_unfinished_job_fails_on_restart_and_its_leftovers_are_removed(
     with local_client(restarted, client=LOOPBACK) as parent2:
         parent2.headers[TOKEN_HEADER] = _parent_token(restarted, now)
         events = read_events(restarted, cid, sid)
-        results = [e for e in events if e["type"] in ("image_ready", "image_failed")]
+        results = [
+            e for e in events if e["type"] == "image_failed" and e["data"]["job_id"] == job_id
+        ]
         assert [e["data"] for e in results] == [{"job_id": job_id, "reason": "restart"}]
         assert not staging.exists()
         assert not leftover.exists()
         assert list(work_root.iterdir()) == []
-        assert list(images.iterdir()) == []
+        assert {p.name for p in images.iterdir()} == kept
         assert _state(parent2)["open_jobs"] == []
 
 
@@ -981,3 +1001,70 @@ def test_an_append_helper_closed_job_is_not_recorded_twice(
     ]
     assert len(results) == 1
     assert list(_images_dir(app, cid, sid).iterdir()) == []
+
+
+@pytest.mark.parametrize("mode", ["temporary", "permanent", "unlink"])
+def test_store_time_denial_maps_to_job_result(mode, parent, app, session, monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    from dnd.storage import images
+
+    cid, sid = session
+    source = None
+
+    def remember(path):
+        nonlocal source
+        source = path
+
+    app.state.image_jobs.provider.before_return = remember
+    waits = []
+    monkeypatch.setattr(images, "time", SimpleNamespace(sleep=waits.append))
+    original_open, original_unlink = Path.open, Path.unlink
+
+    def open_file(path, *args, **kwargs):
+        if path == source and (mode == "permanent" or (mode == "temporary" and not waits)):
+            raise PermissionError("FixtureMachine/FixtureAccount")
+        return original_open(path, *args, **kwargs)
+
+    def unlink_file(path, *args, **kwargs):
+        if path == source and mode == "unlink":
+            raise PermissionError("locked")
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    monkeypatch.setattr(Path, "unlink", unlink_file)
+
+    # Simulated diagnostic process returns only flags on success. Sensitive stderr is ignored.
+    def diagnostic(command, **kwargs):
+        assert command[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]
+        assert kwargs["env"]["DND_DIAGNOSTIC_FILE"] == str(source)
+        return SimpleNamespace(
+            stdout="False\nTrue\n", stderr="FixtureMachine/FixtureAccount", returncode=0
+        )
+
+    monkeypatch.setattr(
+        images, "subprocess", SimpleNamespace(run=diagnostic, TimeoutExpired=TimeoutError)
+    )
+    _request(parent, sid)
+    _wait_idle(parent, app)
+    event = read_events(app, cid, sid)[-1]
+    if mode == "permanent":
+        assert event["type"] == "image_failed"
+        assert event["data"]["reason"] == "no_picture"
+        assert waits == [0.1, 0.2, 0.4, 0.8, 1.5, 2.0]
+        assert "picture.png: denied after 5s" in caplog.text
+        if os.name == "nt":
+            assert "current account owns file=no; read access=yes" in caplog.text
+        assert "FixtureMachine" not in caplog.text and "FixtureAccount" not in caplog.text
+    else:
+        assert event["type"] == "image_ready"
+        assert waits == ([0.1] if mode == "temporary" else [])
+
+
+def test_picture_configuration_values():
+    from dnd import config
+
+    assert config.MAX_REFERENCE_BYTES == 15 * 1024 * 1024
+    assert config.AVATAR_IMAGE_EDGE == 512
+    assert config.READ_RETRY_DELAYS_S == (0.1, 0.2, 0.4, 0.8, 1.5, 2.0)
+    assert config.PICTURE_TIMER_PERIOD_S == 1

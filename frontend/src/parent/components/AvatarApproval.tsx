@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { JSX } from "react";
 
 import { sessionImagePath } from "../../shared/api";
@@ -11,12 +11,13 @@ interface Props {
   campaignId: string;
   sessionId: string;
   player: Player;
+  avatarOpen: boolean;
   pending: PendingImage[];
   onChanged: () => void;
 }
 
-export function AvatarApproval({ api, campaignId, sessionId, player, pending, onChanged }: Props): JSX.Element {
-  const [reference, setReference] = useState<File | null>(null);
+export function AvatarApproval({ api, campaignId, sessionId, player, pending, avatarOpen, onChanged }: Props): JSX.Element {
+  const referenceInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const base = `/api/sessions/${sessionId}`;
@@ -25,13 +26,17 @@ export function AvatarApproval({ api, campaignId, sessionId, player, pending, on
     setBusy(true);
     setError("");
     try {
-      if (imageId) {
-        await api.post(`${base}/images/${imageId}/${action === "redo" ? "reject" : "approve"}`, {});
-      }
-      if (action !== "approve") {
+      const route = `${base}/players/${player.seat}/avatar`;
+      if (action === "approve") {
+        await api.post(`${base}/images/${imageId}/approve`, {});
+      } else if (action === "redo") {
+        await api.request(`${route}?redo=${imageId}`, { method: "POST" });
+      } else {
         const form = new FormData();
-        if (reference) form.append("reference", reference);
-        await api.request(`${base}/players/${player.seat}/avatar`, { method: "POST", body: form });
+        const file = referenceInput.current?.files?.[0];
+        if (file) form.append("reference", file);
+        await api.request(route, { method: "POST", body: form });
+        if (referenceInput.current) referenceInput.current.value = "";
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update the avatar");
@@ -48,11 +53,12 @@ export function AvatarApproval({ api, campaignId, sessionId, player, pending, on
         <Picture api={api} path={sessionImagePath(campaignId, sessionId, player.avatar_image_id)}
           alt="Approved avatar" testId={`approved-${player.seat}`} />
       )}
-      <label>Reference picture (optional, up to 15 MB)
-        <input type="file" accept="image/png,image/jpeg,image/webp"
-          onChange={(event) => setReference(event.target.files?.[0] ?? null)} />
-      </label>
-      {pending.length === 0 && <button type="button" onClick={() => void decide("make")}>Make avatar</button>}
+      {pending.length === 0 && (
+        <label>Reference picture (optional, up to 15 MB)
+          <input ref={referenceInput} type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarOpen} />
+        </label>
+      )}
+      {pending.length === 0 && <button type="button" disabled={avatarOpen} onClick={() => void decide("make")}>Make avatar</button>}
       {pending.map(({ image_id }) => (
         <div key={image_id}>
           <Picture api={api} path={sessionImagePath(campaignId, sessionId, image_id)}

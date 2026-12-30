@@ -50,6 +50,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import threading
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -285,6 +286,13 @@ class Engine:
                 self._persist(key, event, changes)
                 self._commit(handle, event, new_state)
                 handle.recovered_jobs.append(job_id)
+        keep_refs = set(handle.state.avatar_references.values())
+        for ref in self.paths.session_dir(*key).glob("avatar-ref-*.jpg"):
+            if (
+                re.fullmatch(r"avatar-ref-[0-9a-f]{32}\.jpg", ref.name)
+                and ref.name not in keep_refs
+            ):
+                ref.unlink(missing_ok=True)
         self._handles[key] = handle
         return handle
 
@@ -473,7 +481,12 @@ class Engine:
             if error is not None:
                 raise error
             raise asyncio.CancelledError
+        expired = set(handle.state.avatar_references.values()) - set(
+            new_state.avatar_references.values()
+        )
         self._commit(handle, event, new_state)
+        for name in expired:
+            await asyncio.to_thread(self.paths.avatar_reference(*key, name).unlink, missing_ok=True)
         self._signal(key, event)
         return event
 

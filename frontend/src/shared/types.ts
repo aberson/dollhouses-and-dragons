@@ -223,6 +223,7 @@ export interface ParentView {
   saved_characters: SavedCharacter[];
   // Seats (and "party") that have a live child token.
   paired_seats: string[];
+  open_avatar_seats?: string[];
 }
 
 export interface PairingCode {

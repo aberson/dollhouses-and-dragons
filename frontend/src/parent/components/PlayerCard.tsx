@@ -16,6 +16,7 @@ export const CHARACTER_NAME_MAX = 60;
 export interface PlayerCardProps {
   api: ApiClient;
   campaignId: string;
+  avatarOpen: boolean;
   pending: PendingImage[];
   sessionId: string;
   player: Player;
@@ -81,6 +82,7 @@ export function PlayerCard(props: PlayerCardProps): JSX.Element {
           campaignId={props.campaignId}
           sessionId={sessionId}
           player={player}
+          avatarOpen={props.avatarOpen}
           pending={props.pending}
           onChanged={onChanged}
         />

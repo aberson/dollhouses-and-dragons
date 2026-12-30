@@ -1,7 +1,6 @@
 """Timer decisions under the same session lock as manual picture requests."""
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+import pytest
 
 from helpers import VALID_OPTIONS, FakeMonotonic, open_session
 from test_image_jobs import _state, _wait_idle
@@ -11,66 +10,117 @@ from test_image_jobs import parent as parent
 from test_image_jobs import provider as provider
 
 
-def test_timer_uses_session_interval_and_skips_paused_unchanged_or_open(
-    app: FastAPI, parent: TestClient
-) -> None:
-    _, sid = open_session(
+@pytest.fixture
+def pacing(app, parent):
+    cid, sid = open_session(
         parent, options={**VALID_OPTIONS, "picture_interval_s": 5}, players=("Child A",)
     )
-    assert parent.get("/api/settings").json()["values"] == {
-        "picture_interval_s": 30,
-        "pictures_paused": False,
-    }
-    for invalid in (29, 901):
-        res = parent.put("/api/settings", json={"picture_interval_s": invalid})
-        assert res.status_code == 422 and res.json()["error"]["code"] == "out_of_range"
-    assert parent.portal is not None
-    clock = FakeMonotonic()
     queue = app.state.image_jobs
+    clock = FakeMonotonic()
     queue.timer_clock = clock
 
-    def tick(seconds: int) -> None:
+    def tick(seconds, wait=True):
         clock.value += seconds
         parent.portal.call(queue.tick)
+        if wait:
+            _wait_idle(parent, app)
 
+    return cid, sid, queue, tick
+
+
+def test_timer_starts_only_when_playing(pacing, parent):
+    _, sid, queue, tick = pacing
     tick(0)
     tick(30)
     assert queue.provider.prompts == []
     parent.post(f"/api/sessions/{sid}/start").raise_for_status()
     tick(0)
     tick(29)
-    _wait_idle(parent, app)
     assert queue.provider.prompts == []
     tick(1)
-    _wait_idle(parent, app)
-    tick(30)
-    _wait_idle(parent, app)
     assert len(queue.provider.prompts) == 1
-    parent.put("/api/settings", json={"pictures_paused": True}).raise_for_status()
-    route = f"/api/sessions/{sid}/state"
+
+
+def test_picture_interval_limits_and_scope(pacing, app, parent):
+    from helpers import append_event
+
+    cid, sid, _, _ = pacing
+    assert parent.get("/api/settings").json()["values"] == {
+        "picture_interval_s": 30,
+        "pictures_paused": False,
+    }
+    for invalid in (29, 901):
+        res = parent.put("/api/settings", json={"picture_interval_s": invalid})
+        assert (res.status_code, res.json()["error"]["code"]) == (422, "out_of_range")
+    assert (
+        parent.put("/api/settings", json={"picture_interval_s": 70}).json()["values"][
+            "picture_interval_s"
+        ]
+        == 70
+    )
+    assert parent.get("/api/settings").json()["values"]["picture_interval_s"] == 70
+    append_event(parent, cid, sid, "session_ended", {})
+    response = parent.put("/api/settings", json={"picture_interval_s": 90})
+    assert (response.status_code, response.json()["error"]["code"]) == (409, "no_open_session")
     parent.post(
-        route, json={"op": "set_scene", "title": "Grivven", "detail": ""}
+        f"/api/campaigns/{cid}/sessions",
+        json={"name": "Next", "options": {**VALID_OPTIONS, "picture_interval_s": 5000}},
     ).raise_for_status()
-    tick(30)
-    _wait_idle(parent, app)
+    assert parent.get("/api/settings").json()["values"]["picture_interval_s"] == 900
+
+
+@pytest.mark.parametrize("changed", ["character", "scene", "activity", "npc", "enemy"])
+def test_each_subject_change_waits_a_full_interval_then_requests_once(pacing, parent, changed):
+    _, sid, queue, tick = pacing
+    parent.put("/api/settings", json={"picture_interval_s": 60}).raise_for_status()
+    parent.post(f"/api/sessions/{sid}/start").raise_for_status()
+    tick(0)
+    tick(59)
+    assert len(queue.provider.prompts) == 0
+    tick(1)
     assert len(queue.provider.prompts) == 1
+    if changed == "character":
+        parent.post(
+            f"/api/sessions/{sid}/players/p1/character", json={"character_name": "Brumplefin"}
+        ).raise_for_status()
+    else:
+        op, field = {
+            "scene": ("set_scene", "title"),
+            "activity": ("set_activity", "title"),
+            "npc": ("add_npc", "name"),
+            "enemy": ("add_enemy", "name"),
+        }[changed]
+        parent.post(
+            f"/api/sessions/{sid}/state", json={"op": op, field: "Zelmip"}
+        ).raise_for_status()
+    tick(59)
+    assert len(queue.provider.prompts) == 1
+    tick(1)
+    assert len(queue.provider.prompts) == 2
+    tick(60)
+    assert len(queue.provider.prompts) == 2
+
+
+def test_timer_honors_pause_capacity_and_already_open_scene(pacing, parent):
+    _, sid, queue, tick = pacing
+    parent.post(f"/api/sessions/{sid}/start").raise_for_status()
+    tick(0)
+    parent.put("/api/settings", json={"pictures_paused": True}).raise_for_status()
+    tick(30)
+    assert len(queue.provider.prompts) == 0
     parent.put("/api/settings", json={"pictures_paused": False}).raise_for_status()
     queue.max_open = 0
-    tick(0)
-    _wait_idle(parent, app)
-    assert len(queue.provider.prompts) == 1
+    tick(30)
+    assert len(queue.provider.prompts) == 0
     queue.max_open = 24
     queue.provider.behaviour = "block"
-    tick(30)
-    assert len(_state(parent)["open_jobs"]) == 1
-    parent.post(
-        route, json={"op": "set_scene", "title": "Clovven", "detail": ""}
-    ).raise_for_status()
-    tick(30)
-    assert len(_state(parent)["open_jobs"]) == 1
-    queue.provider.release.set()
-    _wait_idle(parent, app)
-    tick(30)
-    _wait_idle(parent, app)
-    assert len(queue.provider.prompts) == 3
-    assert "Clovven" in queue.provider.prompts[-1]
+    tick(30, wait=False)
+    try:
+        assert len(_state(parent)["open_jobs"]) == 1
+        parent.post(
+            f"/api/sessions/{sid}/state", json={"op": "set_scene", "title": "Clovven"}
+        ).raise_for_status()
+        tick(30, wait=False)
+        assert len(_state(parent)["open_jobs"]) == 1
+    finally:
+        queue.provider.release.set()

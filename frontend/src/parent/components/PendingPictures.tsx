@@ -71,9 +71,11 @@ function PendingCard(props: PendingCardProps): JSX.Element {
     setBusy(true);
     setError(null);
     try {
-      await api.post<VersionResponse>(`/api/sessions/${sessionId}/images/${id}/${action}`, {});
+      const base = `/api/sessions/${sessionId}`;
       if (action === "reject" && picture.purpose === "avatar") {
-        await api.request(`/api/sessions/${sessionId}/players/${picture.seat}/avatar`, { method: "POST" });
+        await api.request(`${base}/players/${picture.seat}/avatar?redo=${id}`, { method: "POST" });
+      } else {
+        await api.post<VersionResponse>(`${base}/images/${id}/${action}`, {});
       }
       onChanged();
     } catch (err) {

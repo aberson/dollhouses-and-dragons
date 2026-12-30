@@ -106,6 +106,7 @@ export function Lobby(props: LobbyProps): JSX.Element {
             sessionId={session.id}
             player={player}
             campaignId={campaign.id}
+            avatarOpen={view.open_avatar_seats?.includes(player.seat) ?? false}
             pending={state.pending_images.filter((image) => image.purpose === "avatar" && image.seat === player.seat)}
             offered={freeSaved}
             paired={view.paired_seats.includes(player.seat)}
