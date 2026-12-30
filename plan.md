@@ -711,7 +711,7 @@ Appendix lists known transitive dependencies.
 ### Step 13: Turns
 - **Problem:** Add encounters with turns. Backend: the three encounter events, `encounter` in the fold (`{order, index}` or null), the `/sessions/{sid}/encounter` route (start with a validated order of existing seats and enemy names, next, end), `quick` on action sets, automatic advance when a non-quick action set aimed at the current seat is resolved, the `turn` field in the child view, and the current turn in the suggester prompt. Parent Play page: an encounter panel (choose participants and order, whose turn, Next, End) and the action set editor defaulting to the current seat with a "quick action" checkbox. Child screens: a "Your turn" banner for the current seat and "<name>'s turn" for the others (all seats shown on the party screen).
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-30)
 - **Issue:** #15
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** turn-based encounters the parent runs from the Play page.
