@@ -48,7 +48,8 @@ def test_parent_view_types_match_backend(client: TestClient) -> None:
     _, sid = open_session(client, players=("Child A", "Child B"))
     assert client.post(f"/api/sessions/{sid}/start").status_code == 200
     shown = client.post(
-        f"/api/sessions/{sid}/action-sets", json={"prompt": "Go?", "choices": ["Yes", "No"]}
+        f"/api/sessions/{sid}/action-sets",
+        json={"prompt": "Go?", "choices": ["Yes", "No"], "quick": True},
     )
     assert shown.status_code == 201, shown.text
     view = client.get("/api/sessions/current").json()

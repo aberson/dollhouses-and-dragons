@@ -65,11 +65,15 @@ SCRIPT: list[tuple[str, dict[str, Any]]] = [
     ("action_resolved", {"action_set_id": "act-31", "outcome": "They sing"}),
     ("action_set_shown", {"prompt": "Which door?", "choices": ["Red", "Blue"], "for_seat": "p2"}),
     ("action_picked", {"action_set_id": "act-37", "seat": "p2", "choice_index": 1}),
+    ("encounter_started", {"order": [{"kind": "seat", "id": "p1"}]}),
+    ("turn_advanced", {"index": 0}),
+    ("encounter_ended", {}),
 ]
 
 EXPECTED_DICT: dict[str, Any] = {
     "status": "playing",
-    "version": 38,
+    "version": 41,
+    "encounter": None,
     "players": [
         {
             "seat": "p1",
@@ -163,6 +167,7 @@ def test_c11_initial_state() -> None:
     assert fold([]).to_dict() == {
         "status": "lobby",
         "version": 0,
+        "encounter": None,
         "players": [],
         "scene": {"title": "", "detail": ""},
         "activity": {"title": "", "detail": ""},

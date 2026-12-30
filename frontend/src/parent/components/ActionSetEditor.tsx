@@ -2,7 +2,7 @@
 // (everyone, or one seat). POST /api/sessions/{sid}/action-sets {prompt, choices, for_seat?}.
 // Showing a new set replaces the buttons on screen.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent, JSX } from "react";
 
 import { ApiError } from "../../shared/api";
@@ -14,6 +14,7 @@ export interface ActionSetEditorProps {
   api: ApiClient;
   sessionId: string;
   players: Player[];
+  currentSeat?: string;
   // Whether buttons are on screen now (a new set replaces them).
   replacing: boolean;
   onChanged: () => void;
@@ -29,7 +30,10 @@ export function ActionSetEditor(props: ActionSetEditorProps): JSX.Element {
   const { api, sessionId, players, replacing, onChanged } = props;
   const [prompt, setPrompt] = useState("");
   const [choices, setChoices] = useState<string[]>([...EMPTY_CHOICES]);
-  const [forSeat, setForSeat] = useState("");
+  const [seatOverride, setSeatOverride] = useState<string | null>(null);
+  const forSeat = seatOverride ?? props.currentSeat ?? "";
+  const [quick, setQuick] = useState(false);
+  useEffect(() => { setSeatOverride(null); }, [props.currentSeat]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -45,10 +49,11 @@ export function ActionSetEditor(props: ActionSetEditorProps): JSX.Element {
     setError(null);
     setBusy(true);
     try {
-      const body: { prompt: string; choices: string[]; for_seat?: string } = {
+      const body: { prompt: string; choices: string[]; for_seat?: string; quick?: boolean } = {
         prompt,
         choices: filled,
       };
+      if (quick) body.quick = true;
       if (forSeat !== "") body.for_seat = forSeat;
       await api.post<{ id: string; version: number }>(
         `/api/sessions/${sessionId}/action-sets`,
@@ -56,7 +61,8 @@ export function ActionSetEditor(props: ActionSetEditorProps): JSX.Element {
       );
       setPrompt("");
       setChoices([...EMPTY_CHOICES]);
-      setForSeat("");
+      setSeatOverride(null);
+      setQuick(false);
       onChanged();
     } catch (err) {
       setError(err instanceof ApiError || err instanceof Error ? err.message : "could not show");
@@ -103,7 +109,7 @@ export function ActionSetEditor(props: ActionSetEditorProps): JSX.Element {
             id="action-for-seat"
             data-testid="action-for-seat"
             value={forSeat}
-            onChange={(e) => setForSeat(e.target.value)}
+            onChange={(e) => setSeatOverride(e.target.value)}
           >
             <option value="">Everyone</option>
             {players.map((player) => (
@@ -113,6 +119,8 @@ export function ActionSetEditor(props: ActionSetEditorProps): JSX.Element {
             ))}
           </select>
         </div>
+        <label><input type="checkbox" checked={quick}
+          onChange={(e) => setQuick(e.target.checked)} /> Quick action</label>{" "}
         <button type="submit" data-testid="show-action-set" disabled={busy || !ready}>
           {replacing ? "Show (replaces the buttons on screen)" : "Show buttons"}
         </button>

@@ -35,7 +35,7 @@ from types import MappingProxyType
 from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Request, status
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from dnd.api.auth_dep import Parent, require_parent
 from dnd.api.deps import EngineDep
@@ -54,7 +54,7 @@ from dnd.core.errors import (
 from dnd.core.pairing import PARTY_SEAT
 from dnd.core.text import clean_text
 from dnd.game.events import MAX_ACTION_CHOICES, MIN_ACTION_CHOICES
-from dnd.game.state import STATUS_PLAYING, GameState, action_set_id
+from dnd.game.state import STATUS_PLAYING, GameState, action_set_id, valid_order
 from dnd.game.views import find_player, seat_fits_view_mode
 from dnd.storage.paths import validate_action_set_id, validate_seat, validate_suggestion_id
 
@@ -106,6 +106,21 @@ class ActionSetBody(BaseModel):
         list[ChoiceField], Field(min_length=MIN_ACTION_CHOICES, max_length=MAX_ACTION_CHOICES)
     ]
     for_seat: StrictStr | None = None
+    quick: StrictBool = False
+
+
+class Participant(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["seat", "enemy"]
+    id: StrictStr
+
+
+class EncounterBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["start", "next", "end"]
+    order: list[Participant] | None = None
 
 
 class ResolveBody(BaseModel):
@@ -186,6 +201,8 @@ def clean_action_set(body: ActionSetBody) -> dict[str, Any]:
             clean_text(choice, f"choice {n}") for n, choice in enumerate(body.choices, start=1)
         ],
     }
+    if body.quick:
+        data["quick"] = True
     if body.for_seat is not None:
         data["for_seat"] = validate_seat(body.for_seat)
     return data
@@ -208,8 +225,17 @@ def _current(state: GameState, wanted_id: str) -> dict[str, Any]:
 
 def decide_resolve(state: GameState, wanted_id: str, outcome: str) -> Sequence[tuple[str, object]]:
     require_playing(state)
-    _current(state, wanted_id)
-    return [("action_resolved", {"action_set_id": wanted_id, "outcome": outcome})]
+    shown = _current(state, wanted_id)
+    resolution: dict[str, Any] = {"action_set_id": wanted_id, "outcome": outcome}
+    events: list[tuple[str, object]] = [("action_resolved", resolution)]
+    enc = state.encounter
+    if enc and not shown.get("quick"):
+        actor = enc["order"][enc["index"]]
+        if actor == {"kind": "seat", "id": shown.get("for_seat")}:
+            index = next_turn_index(enc)
+            resolution["next_turn_index"] = index
+            events.append(("turn_advanced", {"index": index}))
+    return events
 
 
 def decide_pick(
@@ -233,6 +259,36 @@ def decide_pick(
 
 
 # --- parent routes -------------------------------------------------------------------------------
+
+
+def next_turn_index(encounter: dict[str, Any]) -> int:
+    current: int = encounter["index"]
+    return (current + 1) % len(encounter["order"])
+
+
+def decide_encounter(state: GameState, body: EncounterBody) -> Sequence[tuple[str, object]]:
+    require_playing(state)
+    if body.op == "start":
+        if state.encounter is not None or not body.order:
+            raise InvalidRequestError("start needs a new encounter and at least one participant")
+        order = [p.model_dump() for p in body.order]
+        if not valid_order(state, order):
+            raise InvalidRequestError("unknown or repeated encounter participant")
+        return [("encounter_started", {"order": order})]
+    if state.encounter is None or body.order is not None:
+        raise InvalidRequestError("next and end need an active encounter and no order")
+    if body.op == "next":
+        return [("turn_advanced", {"index": next_turn_index(state.encounter)})]
+    return [("encounter_ended", {})]
+
+
+@router.post("/{sid}/encounter")
+async def post_encounter(
+    session_id: SessionId, _: Parent, body: EncounterBody, engine: EngineDep
+) -> dict[str, int]:
+    key = await asyncio.to_thread(open_session_key, engine, session_id)
+    events = await engine.transact(*key, lambda state: decide_encounter(state, body))
+    return {"version": events[-1].seq}
 
 
 @router.post("/{sid}/state")

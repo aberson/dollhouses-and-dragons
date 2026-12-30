@@ -26,7 +26,7 @@ from dnd.core.errors import AppError, NotFoundError
 from dnd.core.text import clean_text
 from dnd.game.engine import Engine
 from dnd.game.events import SUGGESTION_KINDS
-from dnd.game.state import STATUS_LOBBY, GameState
+from dnd.game.state import STATUS_LOBBY, GameState, current_turn
 from dnd.settings import settings_values
 from dnd.storage.campaigns import list_characters, read_campaign
 from dnd.ws.topics import Topic
@@ -220,6 +220,9 @@ class Suggester:
             self.force = None
             campaign = await asyncio.to_thread(read_campaign, self.engine.paths, key[0])
             game = state.to_dict()
+            turn = current_turn(state)
+            if turn:
+                game["current_turn"] = turn["current_name"]
             del game["version"]  # An offered card alone must never trigger another provider call.
             lines = list(self.audio.recent) if self.audio.key == key else []
             count = values["suggestions_per_call"]

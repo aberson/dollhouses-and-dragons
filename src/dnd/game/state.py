@@ -43,6 +43,7 @@ class GameState:
     main_image_id: str | None = None
     pending_images: list[dict[str, Any]] = field(default_factory=list)
     action_set: dict[str, Any] | None = None
+    encounter: dict[str, Any] | None = None
     steer_notes: list[str] = field(default_factory=list)
     last_picture_subject: tuple[object, ...] | None = None
     avatar_references: dict[str, str] = field(default_factory=dict)
@@ -80,6 +81,7 @@ class GameState:
                 "main_image_id": self.main_image_id,
                 "pending_images": self.pending_images,
                 "action_set": self.action_set,
+                "encounter": self.encounter,
                 "steer_notes": self.steer_notes,
                 "open_jobs": self.open_jobs,
             }
@@ -109,6 +111,7 @@ def _session_started(state: GameState, event: Event) -> None:
 
 
 def _session_ended(state: GameState, event: Event) -> None:
+    state.encounter = None
     state.status = STATUS_ENDED
     state.avatar_references.clear()
 
@@ -175,6 +178,77 @@ def _enemy_removed(state: GameState, event: Event) -> None:
     state.enemies = [e for e in state.enemies if e["name"] != name]
 
 
+def _retain_participants(state: GameState) -> None:
+    """Preserve the current actor, or pass to the next remaining actor when one leaves."""
+    encounter = state.encounter
+    if encounter is None:
+        return
+    order = encounter["order"]
+    available = _participants(state)
+    kept = [actor for actor in order if (actor["kind"], actor["id"]) in available]
+    if len(kept) == len(order):
+        return
+    if not kept:
+        state.encounter = None
+        return
+    index = encounter["index"]
+    next_actor = next(actor for actor in order[index:] + order[:index] if actor in kept)
+    state.encounter = {"order": kept, "index": kept.index(next_actor)}
+
+
+def current_turn(state: GameState, seat: str | None = None) -> dict[str, Any] | None:
+    if state.encounter is None:
+        return None
+    actor = state.encounter["order"][state.encounter["index"]]
+    name = actor["id"]
+    if actor["kind"] == "seat":
+        player = _find_player(state, name)
+        if player and player.get("name"):
+            name = player["name"]
+    return {"current_name": name, "mine": actor["kind"] == "seat" and actor["id"] == seat}
+
+
+def _encounter_started(state: GameState, event: Event) -> None:
+    order = event.data.get("order")
+    if state.status == STATUS_PLAYING and valid_order(state, order):
+        state.encounter = {"order": copy.deepcopy(order), "index": 0}
+
+
+def _participants(state: GameState) -> set[tuple[str, str]]:
+    return {("seat", p["seat"]) for p in state.players} | {
+        ("enemy", e["name"]) for e in state.enemies
+    }
+
+
+def valid_order(state: GameState, order: object) -> bool:
+    if not isinstance(order, list) or not order:
+        return False
+    available = _participants(state)
+    for actor in order:
+        if not isinstance(actor, dict) or set(actor) != {"kind", "id"}:
+            return False
+        if not isinstance(actor["kind"], str) or not isinstance(actor["id"], str):
+            return False
+        key = (actor["kind"], actor["id"])
+        if key not in available:
+            return False
+        available.remove(key)
+    return True
+
+
+def _turn_advanced(state: GameState, event: Event) -> None:
+    _set_turn_index(state, event.data.get("index"))
+
+
+def _set_turn_index(state: GameState, index: object) -> None:
+    if state.encounter and type(index) is int and 0 <= index < len(state.encounter["order"]):
+        state.encounter["index"] = index
+
+
+def _encounter_ended(state: GameState, event: Event) -> None:
+    state.encounter = None
+
+
 def _no_visible_change(state: GameState, event: Event) -> None:
     """Suggestions are held by the suggester, not the fold; only ``version`` moves."""
 
@@ -188,6 +262,7 @@ def _action_set_shown(state: GameState, event: Event) -> None:
         "choices": choices,
         "for_seat": _opt_text(event.data, "for_seat"),
         "picks": {},
+        **({"quick": True} if event.data.get("quick") is True else {}),
     }
 
 
@@ -206,6 +281,9 @@ def _action_picked(state: GameState, event: Event) -> None:
 def _action_resolved(state: GameState, event: Event) -> None:
     current = state.action_set
     if current is not None and current["id"] == event.data.get("action_set_id"):
+        # Keep resolution and its turn change durable in the same log record.
+        # The subsequent turn_advanced notification repeats the absolute index.
+        _set_turn_index(state, event.data.get("next_turn_index"))
         state.action_set = None
 
 
@@ -310,6 +388,9 @@ HANDLERS: Final[dict[str, _Handler]] = {
     "image_failed": _image_failed,
     "image_approved": _image_approved,
     "image_rejected": _image_rejected,
+    "encounter_started": _encounter_started,
+    "turn_advanced": _turn_advanced,
+    "encounter_ended": _encounter_ended,
     "steer_note": _steer_note,
     "session_ended": _session_ended,
 }
@@ -326,6 +407,7 @@ def fold(events: Iterable[Event], start: GameState | None = None) -> GameState:
         if handler is None:
             raise ValueError(f"unknown event type: {event.type!r}")
         handler(state, event)
+        _retain_participants(state)
         state.version = event.seq
     return state
 

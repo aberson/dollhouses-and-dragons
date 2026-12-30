@@ -146,6 +146,8 @@ def validate_event_input(event_type: object, data: object) -> dict[str, Any]:
 
 def _check_action_set(data: dict[str, Any]) -> None:
     """An action set has 2 to 4 non-empty text choices, a text prompt and at most one seat."""
+    if "quick" in data and not isinstance(data["quick"], bool):
+        raise InvalidEventError("quick must be a boolean")
     choices = data.get("choices")
     if (
         not isinstance(choices, list)

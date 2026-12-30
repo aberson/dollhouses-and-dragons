@@ -10,6 +10,7 @@ import type { JSX } from "react";
 import type { ApiClient } from "../../shared/api";
 import type { ParentView } from "../../shared/types";
 import { ActionSetEditor, seatName } from "../components/ActionSetEditor";
+import { EncounterPanel } from "../components/EncounterPanel";
 import { PendingPictures } from "../components/PendingPictures";
 import { PicksPanel } from "../components/PicksPanel";
 import { StatePanel } from "../components/StatePanel";
@@ -25,6 +26,7 @@ export interface PlayProps {
 export function Play(props: PlayProps): JSX.Element {
   const { api, view, onChanged } = props;
   const { campaign, session, state } = view;
+  const current = state.encounter?.order[state.encounter.index];
   return (
     <section data-testid="play-page" style={{ maxWidth: 1100, margin: "16px auto", padding: 16 }}>
       <h1 style={{ fontSize: 24 }}>
@@ -73,7 +75,9 @@ export function Play(props: PlayProps): JSX.Element {
             mainImageId={state.main_image_id}
             onChanged={onChanged}
           />
+          <EncounterPanel api={api} sessionId={session.id} state={state} onChanged={onChanged} />
           <ActionSetEditor
+            currentSeat={current?.kind === "seat" ? current.id : undefined}
             api={api}
             sessionId={session.id}
             players={state.players}

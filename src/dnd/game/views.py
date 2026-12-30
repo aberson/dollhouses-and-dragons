@@ -11,17 +11,14 @@ parent-entered data, through the game state the fold keeps from them:
 * ``avatar_url`` - ``avatar_approved`` only;
 * ``scene_title`` - ``scene_set`` (set by the parent, or an approved scene suggestion);
 * ``main_image_url`` - ``image_approved`` of a scene picture only;
-* ``action_set`` - ``action_set_shown`` (shown by the parent), with only this device's own pick.
+* ``action_set`` - ``action_set_shown`` (shown by the parent), with only this device's own pick;
+* ``turn`` - the current participant's approved character name or parent-selected enemy name,
+  and whether the current seat matches the device.
 
-Nothing from ``suggestion_offered``, ``image_requested``, ``image_ready``, ``steer_note``, the
-NPC and enemy lists, the activity, the transcript, pending pictures or open jobs is read here, and
-in ``per-child`` mode no other seat appears (``me`` is the device's seat, ``party`` is empty). A
-``party`` screen gets ``me: null`` and every seat in ``party``. ``version`` is the session's event
-counter, the same number every ``session.state`` signal already carries to the device.
-
-Every field of the plan's child-view shape is present from the start, with an empty value until a
-later step produces it (``turn`` arrives with encounters), so the frontend types stay stable. New
-fields are added in :func:`build_child_view` as later steps need them.
+The device sees neither the encounter order nor any pending suggestion or picture. In
+``per-child`` mode, ``me`` is the device's seat and ``party`` is empty. A ``party`` screen
+gets ``me: null`` and every seat in ``party``. ``version`` is the session's event counter,
+the same number every ``session.state`` signal already carries to the device.
 """
 
 from __future__ import annotations
@@ -29,7 +26,7 @@ from __future__ import annotations
 from typing import Any, Final
 
 from dnd.core.pairing import PARTY_SEAT
-from dnd.game.state import GameState
+from dnd.game.state import GameState, current_turn
 from dnd.storage.campaigns import read_campaign
 from dnd.storage.paths import DataPaths
 from dnd.storage.sessions import read_session
@@ -147,7 +144,7 @@ def build_child_view(
             image_url(campaign_id, session_id, main_image_id) if main_image_id else None
         ),
         "action_set": _child_action_set(state, view_mode, seat),
-        "turn": None,
+        "turn": current_turn(state, seat),
     }
 
 

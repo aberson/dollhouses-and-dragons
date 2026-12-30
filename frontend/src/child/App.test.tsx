@@ -173,6 +173,17 @@ describe("ChildApp", () => {
     expect((await screen.findByTestId("pair-error")).textContent).toMatch(/new code/);
   });
 
+  it.each([[true, "Your turn"], [false, "Vemlin's turn"]] as const)(
+    "shows the server's turn banner (mine: %s)", async (mine, expected) => {
+      window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+      fakeServer({ "GET /api/child/view": () => json(200, childView({
+        turn: { current_name: "Vemlin", mine },
+      })) });
+      render(<ChildApp />);
+      expect(await screen.findByText(expected)).toBeTruthy();
+    },
+  );
+
   it("a party screen shows every seat", async () => {
     window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
     fakeServer({

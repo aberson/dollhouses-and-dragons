@@ -764,3 +764,59 @@ it("ends play, shows the saved story and returns to setup for the next session",
   expect(await screen.findByTestId("setup-page")).toBeTruthy();
   expect(callsTo(calls, "POST", "/api/sessions/session-001/end?campaign_id=adventure-1")).toHaveLength(2);
 });
+
+it("builds an ordered encounter, targets the current seat, and returns to free play", async () => {
+  const view = makeView({ whisper: false }, [
+    player("p1", "Child A", "Vemlin"), player("p2", "Child B", "Nuvrel"),
+  ]);
+  view.state.status = "playing";
+  view.state.enemies = [{ name: "Zimblet", detail: "" }];
+  const url = "/api/sessions/session-001/encounter";
+  const actions = "/api/sessions/session-001/action-sets";
+  const calls = fakeServer(signedInRoutes({
+    "GET /api/sessions/current": () => json(200, view),
+    ["POST " + url]: (call) => {
+      if (JSON.stringify(call.body).includes('"start"')) {
+        view.state.encounter = { order: [
+          { kind: "seat", id: "p2" }, { kind: "seat", id: "p1" }, { kind: "enemy", id: "Zimblet" },
+        ], index: 0 };
+      } else if (JSON.stringify(call.body).includes('"next"')) {
+        view.state.encounter!.index += 1;
+      } else {
+        view.state.encounter = null;
+      }
+      return json(200, { version: 8 });
+    },
+    ["POST " + actions]: () => json(201, { id: "act-12", version: 12 }),
+  }));
+  render(<ParentApp />);
+  const panel = await screen.findByRole("region", { name: "Encounter" });
+  const button = (name: string) => within(panel).getByRole<HTMLButtonElement>("button", { name });
+  expect(button("Start encounter").disabled).toBe(true);
+  for (const name of ["Vemlin", "Zimblet", "Nuvrel"]) await userEvent.click(button("Add " + name));
+  await userEvent.click(button("Remove Zimblet from order"));
+  await userEvent.click(button("Move Nuvrel earlier"));
+  await userEvent.click(button("Add Zimblet"));
+  await userEvent.click(button("Start encounter"));
+  const target = screen.getByTestId<HTMLSelectElement>("action-for-seat");
+  await waitFor(() => expect(target.value).toBe("p2"));
+  await userEvent.type(screen.getByTestId("action-choice-0"), "Hum");
+  await userEvent.type(screen.getByTestId("action-choice-1"), "Hop");
+  await userEvent.click(screen.getByRole("checkbox", { name: "Quick action" }));
+  await userEvent.click(screen.getByTestId("show-action-set"));
+  expect(bodies(calls, "POST", actions)).toEqual([
+    { prompt: "", choices: ["Hum", "Hop"], for_seat: "p2", quick: true },
+  ]);
+  await userEvent.click(button("Next turn"));
+  await waitFor(() => expect(target.value).toBe("p1"));
+  await userEvent.click(button("Next turn"));
+  await waitFor(() => expect(target.value).toBe(""));
+  expect(within(panel).getByText("Zimblet", { selector: "strong" })).toBeTruthy();
+  await userEvent.click(button("End encounter"));
+  expect(await within(panel).findByRole("button", { name: "Start encounter" })).toBeTruthy();
+  expect(bodies(calls, "POST", url)).toEqual([
+    { op: "start", order: [
+      {kind: "seat", id: "p2"}, {kind: "seat", id: "p1"}, {kind: "enemy", id: "Zimblet"},
+    ] }, { op: "next" }, { op: "next" }, { op: "end" },
+  ]);
+});

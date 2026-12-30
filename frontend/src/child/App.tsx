@@ -26,6 +26,7 @@ import {
 import type { ChildView, VersionResponse } from "../shared/types";
 import type { WsClientOptions } from "../shared/wsClient";
 import { ActionButtons } from "./components/ActionButtons";
+import { TurnBanner } from "./components/TurnBanner";
 import { MainPicture } from "./components/MainPicture";
 import { PairScreen } from "./components/PairScreen";
 import { PartyHeader } from "./components/PartyHeader";
@@ -139,6 +140,7 @@ function ChildScreen(props: ChildScreenProps): JSX.Element {
       ) : (
         view.me !== null && <SeatHeader api={api} seat={view.me} />
       )}
+      {view.turn && <TurnBanner turn={view.turn} />}
       {error !== null && (
         <p role="status" style={{ fontSize: 22, textAlign: "center" }}>
           {error}

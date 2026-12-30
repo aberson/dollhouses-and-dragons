@@ -22,6 +22,9 @@ export const EVENT_TYPES = [
   "image_failed",
   "image_approved",
   "image_rejected",
+  "encounter_started",
+  "turn_advanced",
+  "encounter_ended",
   "steer_note",
   "session_ended",
 ] as const;
@@ -151,6 +154,7 @@ export interface ParentActionSet {
   choices: string[];
   for_seat: string | null;
   picks: Record<string, number>;
+  quick?: boolean;
 }
 
 // A picture waiting for the parent's approval (src/dnd/game/state.py _image_ready).
@@ -161,7 +165,13 @@ export interface PendingImage {
 }
 
 // The parts of the game state (section 3) the pages read so far.
+export interface Participant {
+  kind: "seat" | "enemy";
+  id: string;
+}
+
 export interface GameState {
+  encounter?: { order: Participant[]; index: number } | null;
   status: SessionStatus;
   version: number;
   players: Player[];
