@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
@@ -323,3 +324,46 @@ def test_open_session_restores_interrupted_shelf_approval(client):
         engine.paths.shelf_file(cid, image).read_bytes()
         == engine.paths.image_file(cid, sid, image).read_bytes()
     )
+
+
+def test_locked_pending_picture_does_not_block_session_end(client, monkeypatch, caplog):
+    cid, sid = open_session(client, players=("Child A",))
+    app = client.app
+    jobs = app.state.image_jobs
+    jobs.provider = FakeImageProvider(size=(32, 32))
+    shelf = f"/api/campaigns/{cid}/shelf"
+    client.post(shelf + "/pregenerate", json={"titles": ["Pevrin", "Kivrel"]}).raise_for_status()
+    client.portal.call(jobs.wait_idle)
+    paths = app.state.engine.paths
+    images = list(paths.images_dir(cid, sid).glob("img-*.jpg"))
+    assert len(images) == 2
+    locked = []
+    unlink = Path.unlink
+
+    def fail_first_image(path, *args, **kwargs):
+        if path in images and (not locked or path == locked[0]):
+            if not locked:
+                locked.append(path)
+            raise PermissionError("picture in use")
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", fail_first_image)
+        client.post(f"/api/sessions/{sid}/end", params={"campaign_id": cid}).raise_for_status()
+    assert read_events(app, cid, sid)[-1]["type"] == "session_ended"
+    assert [path for path in images if path.exists()] == locked
+    image = locked[0].name
+    assert image in caplog.text
+    assert app.state.engine.recover_open_sessions() == []
+    assert client.get(shelf).json() == []
+    new = client.post(
+        f"/api/campaigns/{cid}/sessions", json={"name": "Next", "options": VALID_OPTIONS}
+    )
+    new.raise_for_status()
+    sid2 = new.json()["id"]
+    client.post(f"/api/sessions/{sid2}/players", json={"label": "Child B"}).raise_for_status()
+    headers = {"X-Dnd-Token": pair_child(app, client, "p1")}
+    assert client.get("/api/child/view", headers=headers).json()["main_image_url"] is None
+    for location in (sid, sid2, "shelf"):
+        response = client.get(f"/api/files/{cid}/{location}/{image}", headers=headers)
+        assert response.status_code == 403

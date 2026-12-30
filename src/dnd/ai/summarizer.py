@@ -68,7 +68,12 @@ def session_summary(
 def remove_unapproved(paths: DataPaths, cid: str, sid: str, state: GameState) -> None:
     for image in paths.images_dir(cid, sid).glob("img-*.jpg"):
         if IMAGE_ID_RE.fullmatch(image.name) and image.name not in state.approved_images:
-            image.unlink(missing_ok=True)
+            try:
+                image.unlink(missing_ok=True)
+            except OSError:
+                logging.getLogger(__name__).warning(
+                    "Could not remove unapproved picture %s", image.name
+                )
 
 
 def prepare_end(
