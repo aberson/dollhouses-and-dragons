@@ -825,3 +825,27 @@ it("builds an ordered encounter, targets the current seat, and returns to free p
     ] }, { op: "next" }, { op: "next" }, { op: "end" },
   ]);
 });
+
+it.each([
+  { target: "", expected: { prompt: "", choices: ["Hum", "Hop"] } },
+  { target: "p2", expected: { prompt: "", choices: ["Hum", "Hop"], for_seat: "p2" } },
+])("submits the parent's selected target '$target' during p1's turn", async ({ target, expected }) => {
+  const view = makeView({ whisper: false }, [
+    player("p1", "Child A", "Vemlin"), player("p2", "Child B", "Nuvrel"),
+  ]);
+  view.state.status = "playing";
+  view.state.encounter = { order: [{ kind: "seat", id: "p1" }, { kind: "seat", id: "p2" }], index: 0 };
+  const actions = "/api/sessions/session-001/action-sets";
+  const calls = fakeServer(signedInRoutes({
+    "GET /api/sessions/current": () => json(200, view),
+    ["POST " + actions]: () => json(201, { id: "act-12", version: 12 }),
+  }));
+  render(<ParentApp />);
+  const selector = await screen.findByTestId<HTMLSelectElement>("action-for-seat");
+  expect(selector.value).toBe("p1");
+  await userEvent.selectOptions(selector, target);
+  await userEvent.type(screen.getByTestId("action-choice-0"), "Hum");
+  await userEvent.type(screen.getByTestId("action-choice-1"), "Hop");
+  await userEvent.click(screen.getByTestId("show-action-set"));
+  expect(bodies(calls, "POST", actions)).toEqual([expected]);
+});
