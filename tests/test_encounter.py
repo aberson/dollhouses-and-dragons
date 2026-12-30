@@ -32,6 +32,39 @@ def setup(client, *, party=False):
     return cid, sid, base
 
 
+def prompt_turn(client, base):
+    app = client.app
+    ai = app.state.suggester
+    client.portal.call(ai.tick)
+    client.post(base + "/suggest-now").raise_for_status()
+
+    async def batch():
+        await ai.tick()
+        if ai.job:
+            await ai.job
+
+    client.portal.call(batch)
+    prompt = ai.providers["claude"].calls[-1][0]
+    game = json.loads(prompt.split("Game data: ")[1].splitlines()[0])["game"]
+    return game["current_turn"]
+
+
+@pytest.mark.parametrize("party", [False, True])
+def test_unnamed_turn_uses_neutral_name_for_children_and_suggestions(client, party):
+    _, sid = open_session(
+        client, options=PARTY_OPTIONS if party else None, players=("Child A", "Child B")
+    )
+    base = f"/api/sessions/{sid}"
+    client.post(base + "/start").raise_for_status()
+    client.post(base + "/encounter", json={"op": "start", "order": [ORDER[1]]}).raise_for_status()
+    seats = ("party",) if party else ("p1", "p2")
+    for seat in seats:
+        headers = {"X-Dnd-Token": pair_child(client.app, client, seat)}
+        view = client.get("/api/child/view", headers=headers).json()
+        assert view["turn"] == {"current_name": "Someone", "mine": seat == "p2"}
+    assert prompt_turn(client, base) == "Someone"
+
+
 def test_encounter_from_play_to_free_play(client):
     cid, sid, base = setup(client)
     app = client.app
@@ -83,19 +116,7 @@ def test_encounter_from_play_to_free_play(client):
     assert not any(e["type"] == "turn_advanced" for e in read_events(app, cid, sid))
     resolve(for_seat="p1")
     assert views()[1]["turn"] == {"current_name": "Nuvrel", "mine": True}
-    ai = app.state.suggester
-    client.portal.call(ai.tick)
-    client.post(base + "/suggest-now").raise_for_status()
-
-    async def batch():
-        await ai.tick()
-        if ai.job:
-            await ai.job
-
-    client.portal.call(batch)
-    prompt = ai.providers["claude"].calls[-1][0]
-    game = json.loads(prompt.split("Game data: ")[1].splitlines()[0])["game"]
-    assert game["current_turn"] == "Nuvrel"
+    assert prompt_turn(client, base) == "Nuvrel"
     resolve(for_seat="p2")
     assert [v["turn"] for v in views()] == [{"current_name": "Zimblet", "mine": False}] * 2
     resolve(for_seat="p1")

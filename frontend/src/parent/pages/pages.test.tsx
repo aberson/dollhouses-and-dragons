@@ -812,6 +812,11 @@ it("builds an ordered encounter, targets the current seat, and returns to free p
   await userEvent.click(button("Next turn"));
   await waitFor(() => expect(target.value).toBe(""));
   expect(within(panel).getByText("Zimblet", { selector: "strong" })).toBeTruthy();
+  expect(target.selectedOptions[0].textContent).toBe("Everyone");
+  await userEvent.type(screen.getByTestId("action-choice-0"), "Sing");
+  await userEvent.type(screen.getByTestId("action-choice-1"), "Spin");
+  await userEvent.click(screen.getByTestId("show-action-set"));
+  expect(bodies(calls, "POST", actions)[1]).toEqual({ prompt: "", choices: ["Sing", "Spin"] });
   await userEvent.click(button("End encounter"));
   expect(await within(panel).findByRole("button", { name: "Start encounter" })).toBeTruthy();
   expect(bodies(calls, "POST", url)).toEqual([

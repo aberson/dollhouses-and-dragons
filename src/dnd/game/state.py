@@ -203,8 +203,7 @@ def current_turn(state: GameState, seat: str | None = None) -> dict[str, Any] | 
     name = actor["id"]
     if actor["kind"] == "seat":
         player = _find_player(state, name)
-        if player and player.get("name"):
-            name = player["name"]
+        name = player["name"] if player and player.get("name") else "Someone"
     return {"current_name": name, "mine": actor["kind"] == "seat" and actor["id"] == seat}
 
 
