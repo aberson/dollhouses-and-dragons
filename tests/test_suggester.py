@@ -152,6 +152,7 @@ def test_scene_and_actions_only_reach_child_after_parent_approval(game):
     [actions] = game.visible()
     assert child_view()["action_set"] is None
     game.approve(actions["id"]).raise_for_status()
+    assert child_view()["action_set"]["prompt"] == "Try a move"
     assert child_view()["action_set"]["choices"] == ["Hop", "Hum"]
     kinds = [e["type"] for e in read_events(game.client.app, game.cid, game.sid)]
     assert kinds[-6:] == [
@@ -302,3 +303,18 @@ def test_invalid_outer_shape_and_cast_length():
     assert parse_batch(json.dumps([card("npc", "x" * 61)]), 4, state) == ([], True)
     fenced = "```json\n" + json.dumps([card()]) + "\n```"
     assert parse_batch(fenced, 4, state) == ([card()], False)
+
+
+@pytest.mark.parametrize("fenced", [False, True])
+def test_backticks_in_suggestion_detail_survive_json_parsing(fenced):
+    expected = card(detail="Say ``` to wake the glimfin")
+    raw = json.dumps({"suggestions": [expected]})
+    if fenced:
+        raw = "A batch for [today]:\n```json\n" + raw + "\n```\nEnd."
+    assert parse_batch(raw, 4, GameState(status="playing")) == ([expected], False)
+
+
+def test_open_json_fence_requires_closing_fence():
+    raw = "```json\n" + json.dumps([card()])
+    with pytest.raises(ValueError, match="unclosed"):
+        parse_batch(raw, 4, GameState(status="playing"))

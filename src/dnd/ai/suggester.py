@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import threading
 import time
 from collections import deque
@@ -65,11 +66,16 @@ class Suggestion(BaseModel):
 def parse_batch(raw: str, limit: int, state: GameState) -> tuple[list[Card], bool]:
     # The plain-text fallback also accepts a JSON code fence with a short introductory sentence.
     text = raw.strip()
-    if "```" in text:
-        text = text.split("```", 2)[1].removeprefix("json").strip()
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
+        opening = re.search(r"(?im)^[ \t]*```(?:json)?[ \t]*\r?$", text)
+        if opening:
+            content = text[opening.end() :]
+            closing = re.search(r"(?m)^[ \t]*```[ \t]*\r?$", content)
+            if not closing:
+                raise ValueError("unclosed JSON fence") from None
+            text = content[: closing.start()]
         starts = [pos for char in ("{", "[") if (pos := text.find(char)) >= 0]
         if not starts:
             raise ValueError("missing JSON reply") from None

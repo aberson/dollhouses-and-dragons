@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -13,6 +15,23 @@ from typing import Any
 
 from dnd.ai.proc import run_tool
 from dnd.config import TEXT_MODEL_CHOICES
+
+log = logging.getLogger(__name__)
+
+
+def _cleanup_job(parent: Path, job: Path) -> None:
+    for attempt in range(3):
+        try:
+            if job.resolve().parent == parent:
+                shutil.rmtree(job)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            if attempt == 2:
+                log.warning("Could not remove text job folder %s: %s", job, exc)
+            else:
+                time.sleep(0.1)
 
 
 class TextCli(ABC):
@@ -54,5 +73,4 @@ class TextCli(ABC):
                 raise RuntimeError(f"{self.provider} text call {reason}")
             return self.parse(result.stdout)
         finally:
-            if job.resolve().parent == parent:
-                shutil.rmtree(job)
+            _cleanup_job(parent, job)

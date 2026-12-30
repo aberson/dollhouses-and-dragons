@@ -132,3 +132,53 @@ def test_missing_tools_and_unsafe_shim_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(codex_text, "resolve_codex", lambda: "Odd & End/codex.cmd")
     with pytest.raises(ValueError, match="Unsafe path"):
         CodexTextProvider().command(tmp_path, "gpt-6-luna", None)
+
+
+@pytest.mark.parametrize("success", [False, True])
+def test_locked_job_folder_preserves_reply_or_original_error(
+    tmp_path, monkeypatch, caplog, success
+):
+    from dnd.ai import text_cli
+
+    adapter = ClaudeTextProvider()
+    monkeypatch.setattr(text_cli.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(adapter, "command", lambda *_: ["stub"])
+    result = ToolResult(0 if success else 1, "a reply", "", False, False, 1)
+    monkeypatch.setattr(text_cli, "run_tool", lambda *a, **kw: result)
+    attempts = []
+
+    def busy(path):
+        attempts.append(path)
+        raise PermissionError("busy")
+
+    monkeypatch.setattr(text_cli.shutil, "rmtree", busy)
+    if success:
+        assert adapter.generate("example", "haiku", threading.Event()) == "a reply"
+    else:
+        with pytest.raises(RuntimeError, match="claude text call failed"):
+            adapter.generate("example", "haiku", threading.Event())
+    assert len(attempts) == 3
+    assert len(set(attempts)) == 1
+    assert attempts[0].parent == tmp_path and attempts[0].is_dir()
+    assert "Could not remove text job folder" in caplog.text
+
+
+def test_job_folder_removed_when_lock_clears(tmp_path, monkeypatch, caplog):
+    from dnd.ai import text_cli
+
+    job = tmp_path / "dnd-text-example"
+    job.mkdir()
+    rmtree = text_cli.shutil.rmtree
+    attempts = []
+
+    def busy_once(path):
+        attempts.append(path)
+        if len(attempts) == 1:
+            raise PermissionError("busy")
+        rmtree(path)
+
+    monkeypatch.setattr(text_cli.shutil, "rmtree", busy_once)
+    text_cli._cleanup_job(tmp_path, job)
+    assert attempts == [job, job]
+    assert not job.exists()
+    assert "Could not remove text job folder" not in caplog.text
