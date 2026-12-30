@@ -43,7 +43,7 @@ export function ParentControls({
         setError((message) => message === "Could not load settings." ? "" : message);
       }
     } catch (err) {
-      if (!controller.signal.aborted && !isAbortError(err)) setError("Could not load settings.");
+      if (!controller.signal.aborted && !isAbortError(err)) setError((message) => message || "Could not load settings.");
     }
   }, [api]);
 
@@ -74,6 +74,8 @@ export function ParentControls({
       if ("mic_paused" in patch) setMicChanges((count) => count + 1);
       return true;
     } catch (err) {
+      // A lost reply can hide a write the server already applied.
+      deferredRead.current = true;
       setError("Could not change settings." + (err instanceof Error ? " " + err.message : ""));
       return false;
     } finally {

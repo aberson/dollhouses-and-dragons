@@ -277,3 +277,60 @@ it("ignores a pre-write settings read and rechecks an outside signal received du
   await act(async () => finishRead());
   expect(mic.checked && pictures.checked).toBe(true);
 });
+
+it.each([true, false])("keeps the write error after a lost pause reply (read succeeds: %s)", async (readSucceeds) => {
+  const snapshot = settings();
+  const calls = fakeServer({
+    "GET /api/settings": () => !snapshot.values.mic_paused || readSucceeds
+      ? json(200, snapshot) : apiError(503, "read_unavailable"),
+    "PUT /api/settings": () => {
+      snapshot.values.mic_paused = true;
+      throw new TypeError("Reply lost");
+    },
+    "GET /api/sessions/session-001/transcript": () => json(200, { status: "Listening", lines: [] }),
+  });
+  render(<ParentControls api={new ApiClient()} sessionOpen transcriptSessionId="session-001" />);
+  const mic = screen.getByRole<HTMLButtonElement>("button", { name: "Pause microphone" });
+  await waitFor(() => expect(mic.disabled).toBe(false));
+  await userEvent.click(mic);
+  await waitFor(() => expect(callsTo(calls, "GET", "/api/settings")).toHaveLength(2));
+  expect(mic.getAttribute("aria-pressed")).toBe(String(readSucceeds));
+  expect(calls.filter((call) => call.url === "/api/settings").map((call) => call.method))
+    .toEqual(["GET", "PUT", "GET"]);
+  expect(screen.getByRole("alert").textContent).toContain("Could not change settings.");
+});
+
+it("polls every five seconds only while settings are open and stops on unmount", async () => {
+  vi.useFakeTimers();
+  const snapshot = settings();
+  const calls = fakeServer({
+    "GET /api/settings": () => json(200, snapshot),
+    "GET /api/sessions/session-001/transcript": () => json(200, { status: "Listening", lines: [] }),
+  });
+  const reads = () => callsTo(calls, "GET", "/api/settings").length;
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const page = render(<ParentControls api={new ApiClient()} sessionOpen transcriptSessionId="session-001" />);
+  await advance(10000);
+  expect(reads()).toBe(1);
+  const toggle = screen.getByRole("button", { name: "Settings" });
+  await act(async () => { fireEvent.click(toggle); });
+  const pictures = screen.getByRole<HTMLInputElement>("checkbox", { name: "Pause pictures" });
+  expect(reads()).toBe(2);
+  expect(pictures.checked).toBe(false);
+  snapshot.values.pictures_paused = true;
+  await advance(4999);
+  expect(reads()).toBe(2);
+  await advance(1);
+  expect(reads()).toBe(3);
+  expect(pictures.checked).toBe(true);
+
+  await act(async () => { fireEvent.click(toggle); });
+  const closedReads = reads();
+  await advance(10000);
+  expect(reads()).toBe(closedReads);
+  await act(async () => { fireEvent.click(toggle); });
+  page.unmount();
+  const unmountedReads = reads();
+  await advance(10000);
+  expect(reads()).toBe(unmountedReads);
+});
