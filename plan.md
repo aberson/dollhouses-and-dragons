@@ -401,6 +401,10 @@ scene_title, main_image_url | null, action_set: {id, prompt, choices, my_pick, q
 turn: {current_name, mine: bool} | null}`.
 In `per-child` mode `party` is empty; on the party screen `me` is null.
 
+**Token transport (built in Step 2).** The token travels only in the `X-Dnd-Token` request header (one constant in the backend, mirrored in `frontend/src/shared/api.ts` and checked by a drift test); a token in the URL is ignored. Because an `<img src>` cannot send a header, every picture on the parent and child pages is fetched through the shared request wrapper and shown from an object URL (fetch-to-blob), never by a plain image address.
+
+**Host allow-list (built in Step 2).** A middleware (`api/host_guard.py`) refuses, with 400 `host_not_allowed`, any request whose `Host` is not: a loopback name or address with the server port or the dev port; `<DND_LAN_IP>:<DND_PORT>`; or the bind address itself when it is a specific IP. `allowed_hosts()` is the one helper; origins are derived from it as `http://` + each allowed host.
+
 WebSocket `/ws` (toybox protocol: first message `{"type":"auth","token"}`, then `subscribe`;
 envelope `{topic, ts, payload, schema_version}`):
 
@@ -582,23 +586,23 @@ Appendix lists known transitive dependencies.
 ### Step 2: PIN, bind guard, tokens and serving the built frontend
 - **Problem:** Add `db.py` with the section 3 tables. `src/dnd/core/errors.py` already exists from Step 1 and owns the `AppError` classes: merge what toybox's `core/errors.py` adds into it, never overwrite it. Replace the Step 1 auth stub (`api/auth_stub.py`) with the real dependency and delete the stub. Also fold in three small Step 1 review notes: retry `read_session` when Windows briefly refuses a read during an atomic replace (a poll of `/sessions/current` must not return a one-off 500); put a `max_length` on request `name` fields; and remove the unused `ensure_inside` in `storage/paths.py` (or make `resolve_inside` its only implementation). Copy toybox `auth.py`, `pin.py`, `pin_rate_limit.py`, `bind_guard.py` and `api/auth_dep.py` with the prefix renamed and their database access pointed at `db.py`. Write `api/auth.py` for `/auth/status`, `/auth/pin/setup` (loopback clients only, refused once set) and `/auth/pin/login`. Protect every existing route with the parent token. Make `app.py` serve `frontend/dist` with a single-page fallback. Add the parent PIN setup and login screens.
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-29)
 - **Issue:** #2
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** parent sign-in end to end; a guarded LAN entry point.
-- **Files:** `src/dnd/db.py`, `src/dnd/core/errors.py`, `src/dnd/core/auth.py`, `src/dnd/core/pin.py`, `src/dnd/core/pin_rate_limit.py`, `src/dnd/core/bind_guard.py`, `src/dnd/api/auth.py`, `src/dnd/api/auth_dep.py`, `src/dnd/app.py`, `src/dnd/main.py`, `frontend/src/parent/components/PinSetup.tsx`, `frontend/src/parent/components/PinLogin.tsx`, `frontend/src/shared/api.ts`, `tests/test_auth.py`, `tests/test_bind_guard.py`
+- **Files:** `src/dnd/db.py`, `src/dnd/core/errors.py`, `src/dnd/core/auth.py`, `src/dnd/core/pin.py`, `src/dnd/core/pin_rate_limit.py`, `src/dnd/core/bind_guard.py`, `src/dnd/api/auth.py`, `src/dnd/api/auth_dep.py`, `src/dnd/api/host_guard.py`, `src/dnd/app.py`, `src/dnd/main.py`, `frontend/src/parent/components/PinSetup.tsx`, `frontend/src/parent/components/PinLogin.tsx`, `frontend/src/shared/api.ts`, `tests/test_auth.py`, `tests/test_bind_guard.py`
 - **Done when:** pytest and vitest pass, including: starting with a non-loopback host and no PIN exits with a stable error code; `/auth/pin/setup` from a non-loopback client address is refused, and is refused from anywhere once a PIN exists; repeated wrong PINs are rate limited; campaign routes return 401 without a parent token; with a built `frontend/dist`, `GET /parent` and `GET /child` return the app page from the FastAPI app.
 - **Depends on:** 1
 
 ### Step 3: Pairing and WebSocket
-- **Problem:** Add pairing codes (4 digits, single use, 5 minutes, rate limited with lockout) that yield child tokens bound to the open session and a seat or `party`. Copy toybox `core/pubsub.py`, `ws/envelope.py`, `ws/heartbeat.py`, `ws/server.py`; write `ws/topics.py` with the section 6 topics and per-scope permissions; build the Origin allow-list from `config.py`. Copy the frontend `ws.ts` clients.
+- **Problem:** Add pairing codes (4 digits, single use, 5 minutes, rate limited with lockout) that yield child tokens bound to the open session and a seat or `party`. Copy toybox `core/pubsub.py`, `ws/envelope.py`, `ws/heartbeat.py`, `ws/server.py`; write `ws/topics.py` with the section 6 topics and per-scope permissions; build the Origin allow-list from Step 2's `allowed_hosts()` helper (`http://` + each allowed host, so the loopback dev origin on port 4420 is admitted and the Vite `/ws` proxy works in development), never a second hand-kept list. Re-probe the Host guard with a real WebSocket handshake (Step 2 could not: no WebSocket route existed). Also fold in four small Step 2 review notes: use one shared loopback-name set for `host_guard.py` and `bind_guard.py`; name the variable in the error when `DND_PORT` or `DND_DEV_PORT` is not a number and range-check `--port`; remove the unused `pin_is_set` re-export in `bind_guard.py`; correct `Engine.open_session`'s docstring (it is for startup recovery only). Copy the frontend `ws.ts` clients.
 - **Type:** code
 - **Status:** pending
 - **Issue:** #3
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** child devices can pair and both sides get live change signals.
 - **Files:** `src/dnd/core/pairing.py`, `src/dnd/core/pubsub.py`, `src/dnd/ws/envelope.py`, `src/dnd/ws/heartbeat.py`, `src/dnd/ws/server.py`, `src/dnd/ws/topics.py`, `src/dnd/api/auth.py`, `frontend/src/parent/ws.ts`, `frontend/src/child/ws.ts`, `tests/test_pairing.py`, `tests/test_ws.py`
-- **Done when:** pytest and vitest pass, including: a pairing code works once and not after 5 minutes; repeated bad codes lock the client out; a child token cannot call a parent route or subscribe to a parent topic; a WebSocket with an Origin outside the allow-list is refused and one from `http://<DND_LAN_IP>:<DND_PORT>` is accepted; an integration test connects a parent and a child WebSocket through the app and both receive a `session.state` signal after an event is appended.
+- **Done when:** pytest and vitest pass, including: a pairing code works once and not after 5 minutes; repeated bad codes lock the client out; a child token cannot call a parent route or subscribe to a parent topic; a WebSocket with an Origin outside the allow-list is refused, one from `http://<DND_LAN_IP>:<DND_PORT>` is accepted and one from the loopback dev origin (`http://127.0.0.1:4420`) is accepted; a WebSocket handshake with a disallowed Host is refused; an integration test connects a parent and a child WebSocket through the app and both receive a `session.state` signal after an event is appended.
 - **Depends on:** 2
 
 ### Step 4: Setup, lobby and the child screen shell
@@ -690,7 +694,7 @@ Appendix lists known transitive dependencies.
 - **Depends on:** 7, 10
 
 ### Step 12: Launcher, real smoke gate, replay tool, README
-- **Problem:** Write `scripts/launch.ps1` (ASCII only: finds the LAN address, sets `DND_LAN_IP`, builds the frontend, starts the server on the LAN address), `scripts/smoke_real.py` (starts the app with audio disabled and the real providers; runs one cycle: campaign, session, player, pair a child token, one real suggestion batch, one real picture, approve, check the child view and the gated file, end; exits non-zero on any failure) and `scripts/replay_transcript.py` (feeds a text file through the pipeline at a set pace). Write the README: first-run steps, firewall note, privacy rules and disclosure, where Codex leaves picture copies, how to stop and reset the PIN. Add a synthetic sample transcript.
+- **Problem:** Write `scripts/launch.ps1` (ASCII only: finds the LAN address, sets `DND_LAN_IP`, builds the frontend, starts the server on `0.0.0.0` so that both `http://localhost:8420/parent` on the host and `http://<lan-ip>:8420/child` on the children's devices connect; a server bound to one LAN address does not answer on `localhost` on Windows), `scripts/smoke_real.py` (starts the app with audio disabled and the real providers; runs one cycle: campaign, session, player, pair a child token, one real suggestion batch, one real picture, approve, check the child view and the gated file, end; exits non-zero on any failure) and `scripts/replay_transcript.py` (feeds a text file through the pipeline at a set pace). Write the README: first-run steps, firewall note, privacy rules and disclosure, where Codex leaves picture copies, how to stop and reset the PIN. Add a synthetic sample transcript.
 - **Type:** code
 - **Status:** pending
 - **Issue:** #12

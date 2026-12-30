@@ -9,10 +9,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from dnd.app import create_app
 from dnd.config import Settings
+from dnd.core.auth import TOKEN_HEADER, TokenScope, issue_token
+from dnd.db import connect
 from dnd.game.engine import Engine
 from dnd.storage.paths import DataPaths
+from helpers import local_client, make_app
 
 
 @pytest.fixture(autouse=True)
@@ -52,15 +54,55 @@ def engine(paths: DataPaths, fake_clock: Callable[[], str]) -> Engine:
 
 
 @pytest.fixture
-def settings(data_dir: Path) -> Settings:
-    return Settings(data_dir=data_dir)
+def frontend_dist(tmp_path: Path) -> Path:
+    """A frontend dist folder that does not exist unless a test builds one there."""
+    return tmp_path / "dist"
 
 
 @pytest.fixture
-def client(settings: Settings, fake_clock: Callable[[], str]) -> Iterator[TestClient]:
-    app = create_app(settings, clock=fake_clock)
-    with TestClient(app) as test_client:
+def settings(data_dir: Path, frontend_dist: Path) -> Settings:
+    return Settings(data_dir=data_dir, frontend_dist=frontend_dist)
+
+
+def issue_parent_token(client: TestClient, scope: TokenScope = TokenScope.parent) -> str:
+    """Mint a token straight into the app's auth database (no PIN round trip)."""
+    conn = connect(client.app.state.db_path)  # type: ignore[attr-defined]
+    try:
+        return issue_token(conn, scope).token
+    finally:
+        conn.close()
+
+
+AuthorizeFn = Callable[[TestClient], TestClient]
+
+
+@pytest.fixture
+def authorize() -> AuthorizeFn:
+    """Give a started TestClient a parent token on every request (the header the frontend uses)."""
+
+    def apply(test_client: TestClient) -> TestClient:
+        test_client.headers[TOKEN_HEADER] = issue_parent_token(test_client)
+        return test_client
+
+    return apply
+
+
+@pytest.fixture
+def anon_client(settings: Settings, fake_clock: Callable[[], str]) -> Iterator[TestClient]:
+    """A client with no token, connecting from a non-loopback peer ("testclient")."""
+    app = make_app(settings, fake_clock)
+    with local_client(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def client(
+    settings: Settings, fake_clock: Callable[[], str], authorize: AuthorizeFn
+) -> Iterator[TestClient]:
+    """A client signed in as the parent."""
+    app = make_app(settings, fake_clock)
+    with local_client(app) as test_client:
+        yield authorize(test_client)
 
 
 @pytest.fixture

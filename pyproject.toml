@@ -9,6 +9,7 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "pydantic>=2.7",
     "python-slugify>=8.0",
+    "argon2-cffi>=25.1.0",
 ]
 
 [dependency-groups]

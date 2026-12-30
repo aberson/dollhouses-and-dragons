@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -297,12 +298,12 @@ def test_c6_inside_paths_are_allowed(data_dir: Path) -> None:
     assert resolve_inside(data_dir, "campaigns/a") == (data_dir / "campaigns" / "a").resolve()
 
 
-def test_c6_ensure_inside(data_dir: Path, tmp_path: Path) -> None:
-    assert paths_module.ensure_inside(data_dir, data_dir / "x") == (data_dir / "x").resolve()
+def test_c6_resolve_inside_is_the_only_inside_check(data_dir: Path) -> None:
+    # The unused ensure_inside duplicate is gone; resolve_inside is the one
+    # implementation (DataPaths and the frontend asset route both use it).
+    assert not hasattr(paths_module, "ensure_inside")
     with pytest.raises(PathOutsideDataError):
-        paths_module.ensure_inside(data_dir, tmp_path / "sibling")
-    with pytest.raises(PathOutsideDataError):
-        paths_module.ensure_inside(data_dir, data_dir / ".." / "sibling")
+        resolve_inside(data_dir, "../sibling")
 
 
 def test_c6_symlink_escape_is_refused(data_dir: Path, tmp_path: Path) -> None:
@@ -521,6 +522,57 @@ def test_c10_unfinished_image_request_becomes_failed_on_load(engine: Engine) -> 
     assert len(_lines(path)) == 6
 
 
+def _overlapping_loads(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> tuple[list[dict[str, Any]], list[Any]]:
+    """Load a session needing recovery three ways at once: the log's lines and the results."""
+    cid, sid = _new_session(engine)
+    path = engine.paths.events_file(cid, sid)
+    _write_raw_events(
+        path, [_rec(1, "image_requested", job_id="job-1", purpose="scene", prompt="a castle")]
+    )
+    fresh = Engine(engine.paths, clock=engine.clock)
+    real_read_session = engine_module.read_session
+
+    def slow_read_session(*args: Any) -> Any:
+        time.sleep(0.2)  # every loader is inside a load before any of them writes
+        return real_read_session(*args)
+
+    monkeypatch.setattr(engine_module, "read_session", slow_read_session)
+
+    async def overlap() -> list[Any]:
+        return list(
+            await asyncio.gather(
+                fresh.load(cid, sid),
+                asyncio.to_thread(fresh.open_session, cid, sid),
+                asyncio.to_thread(fresh.state, cid, sid),
+            )
+        )
+
+    results = asyncio.run(overlap())
+    return _lines(path), results
+
+
+def test_c10_overlapping_loads_write_one_recovery_event(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines, (handle, other, state) = _overlapping_loads(engine, monkeypatch)
+    assert [line["type"] for line in lines] == ["image_requested", "image_failed"]
+    assert [line["seq"] for line in lines] == [1, 2]
+    assert other is handle
+    assert state == handle.state
+    assert handle.recovered_jobs == ["job-1"]
+
+
+def test_c10_anchor_without_the_load_guard_recovery_is_duplicated(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Proves the test above can fail: a fresh lock per call is no guard at all.
+    monkeypatch.setattr(Engine, "_load_guard", lambda self, key: threading.Lock())
+    lines, _ = _overlapping_loads(engine, monkeypatch)
+    assert [line["type"] for line in lines].count("image_failed") > 1
+
+
 def test_c10_ended_session_gets_no_recovery_events(engine: Engine) -> None:
     cid, sid = _new_session(engine)
     path = engine.paths.events_file(cid, sid)
@@ -718,8 +770,6 @@ def test_c18_reserved_path_parts_refused_before_filesystem_access(
 ) -> None:
     with pytest.raises(InvalidIdError):
         resolve_inside(data_dir, relative)
-    with pytest.raises(InvalidIdError):
-        paths_module.ensure_inside(data_dir, data_dir / relative)
     with pytest.raises(InvalidIdError):
         DataPaths(data_dir).character_file("ok", "con")
     assert list(data_dir.iterdir()) == []

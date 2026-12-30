@@ -51,13 +51,22 @@ def test_c17_server_defaults_to_loopback(monkeypatch: pytest.MonkeyPatch) -> Non
     assert (args.host, args.port) == ("127.0.0.1", 8420)
 
 
-def test_c17_vite_default_ports_match_config() -> None:
+def test_c17_c31_vite_ports_match_config() -> None:
     """Vite's fallback ports equal config.py's; frontend/src/viteConfig.test.ts evaluates it."""
     text = VITE_CONFIG.read_text(encoding="utf-8")
     backend = re.search(r"DEFAULT_BACKEND_PORT\s*=\s*(\d+)", text)
     dev = re.search(r"DEFAULT_DEV_PORT\s*=\s*(\d+)", text)
     assert backend and int(backend.group(1)) == config.DEFAULT_PORT
     assert dev and int(dev.group(1)) == config.DEFAULT_DEV_PORT
+    # C31: those defaults are what the dev server and its proxies really use. The Host
+    # allow-list admits loopback names with config's dev port because the proxy forwards the
+    # browser's Host (dev server address) to the backend (proxy target).
+    assert re.search(r'const backendPort = portFromEnv\("DND_PORT", DEFAULT_BACKEND_PORT\)', text)
+    assert re.search(r'const devPort = portFromEnv\("DND_DEV_PORT", DEFAULT_DEV_PORT\)', text)
+    assert re.search(r"const backend = `http://127\.0\.0\.1:\$\{backendPort\}`;", text)
+    assert re.search(r'host: "127\.0\.0\.1",\s*port: devPort,', text)
+    assert re.search(r'"/api": \{ target: backend,', text)
+    assert re.search(r'"/ws": \{ target: backend\.replace\("http://", "ws://"\), ws: true', text)
 
 
 def test_pacing_defaults() -> None:

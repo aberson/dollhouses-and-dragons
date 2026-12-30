@@ -1,1 +1,1 @@
-"""Shared core helpers (errors now; Step 2 adds auth, PIN and the bind guard)."""
+"""Shared core helpers: errors, auth tokens, the parent PIN and the bind guard."""

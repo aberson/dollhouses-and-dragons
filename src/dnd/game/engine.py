@@ -9,6 +9,17 @@ A failed or cancelled write never leaves the lock early: the writer waits for it
 to finish, marks the session for a reload, and the next append re-reads the log's last good
 state (repairing a partial line) under the same lock before it assigns a ``seq``.
 
+Disk reads can block (``read_json`` retries while Windows refuses a read), so the async paths
+never read on the event loop: loading or reloading a handle runs in a worker thread under the
+session's lock (:meth:`Engine.load`, :meth:`Engine.append`), and request handlers that only read
+use the thread-safe, read-only :meth:`Engine.current_session_snapshot` and
+:meth:`Engine.peek_state` from the threadpool.
+
+Every load or reload of a handle, from the async paths' worker threads or from the blocking
+:meth:`Engine.open_session` family (startup recovery, tests), runs under one per-session
+:class:`threading.Lock`, the load guard, and re-checks the cache inside it. So a session is
+loaded, and its restart recovery written, exactly once however the calls overlap.
+
 ``session_started`` and ``session_ended`` also update ``session.json`` (status, ``started_at``,
 ``ended_at``). On load, ``session.json`` is reconciled with the log; the log wins.
 
@@ -22,7 +33,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Iterable
+import threading
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -119,6 +131,23 @@ def lifecycle_from_log(events: Iterable[Event], state: GameState) -> dict[str, A
     return {"status": state.status, "started_at": started_at, "ended_at": ended_at}
 
 
+async def _finish_in_thread[T](fn: Callable[..., T], *args: object) -> T:
+    """Run ``fn`` in a worker thread and wait for it to finish even if cancelled meanwhile.
+
+    The caller's lock is therefore never released while the thread may still touch the files.
+    """
+    task = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return task.result()
+
+
 class Engine:
     def __init__(self, paths: DataPaths, clock: Clock = utc_now_iso) -> None:
         self.paths = paths
@@ -127,12 +156,22 @@ class Engine:
         self._locks: dict[SessionKey, asyncio.Lock] = {}
         # Serialises open-session transitions (creating a session) across all campaigns.
         self._session_lock = asyncio.Lock()
+        # Per-session load guards (threading locks: loads run on worker threads too).
+        self._load_guards: dict[SessionKey, threading.Lock] = {}
+        self._load_guards_lock = threading.Lock()
 
     def _lock_for(self, key: SessionKey) -> asyncio.Lock:
         lock = self._locks.get(key)
         if lock is None:
             lock = self._locks[key] = asyncio.Lock()
         return lock
+
+    def _load_guard(self, key: SessionKey) -> threading.Lock:
+        with self._load_guards_lock:
+            guard = self._load_guards.get(key)
+            if guard is None:
+                guard = self._load_guards[key] = threading.Lock()
+            return guard
 
     # -- loading -------------------------------------------------------------------------------
 
@@ -192,20 +231,26 @@ class Engine:
         handle.needs_reload = False
 
     def _current_handle(self, key: SessionKey) -> SessionHandle:
-        """The handle, loaded or refreshed. Caller holds the session lock or it is free."""
-        handle = self._handles.get(key)
-        if handle is None:
-            return self._load(key)
-        if handle.needs_reload:
-            self._reload(handle)
-        return handle
+        """The handle, loaded or refreshed, under the session's load guard (blocking I/O).
+
+        The cache is re-checked inside the guard, so overlapping callers share one load.
+        """
+        with self._load_guard(key):
+            handle = self._handles.get(key)
+            if handle is None:
+                return self._load(key)
+            if handle.needs_reload:
+                self._reload(handle)
+            return handle
 
     def open_session(self, campaign_id: str, session_id: str) -> SessionHandle:
         """Return the in-memory handle, loading (and repairing, recovering) it on first use.
 
-        Synchronous on purpose: with no ``await`` inside, two coroutines cannot both load the
-        same session. A handle waiting for a reload is refreshed here only while no append holds
-        its lock; otherwise that append's successor reloads it under the lock.
+        Blocking: it reads (and may write) files, so call it from a worker thread or before the
+        server takes requests (startup recovery, tests); async code uses :meth:`load`. Safe to
+        overlap with :meth:`load` and :meth:`append`: the load goes through the session's load
+        guard, so it never runs twice. A handle waiting for a reload is refreshed here only while
+        no append holds its lock; otherwise that append's successor reloads it under the lock.
         """
         key = (validate_campaign_id(campaign_id), validate_session_id(session_id))
         handle = self._handles.get(key)
@@ -219,7 +264,38 @@ class Engine:
         return fold(read_event_log(path).events)
 
     def state(self, campaign_id: str, session_id: str) -> GameState:
+        """Blocking, like :meth:`open_session`."""
         return self.open_session(campaign_id, session_id).state
+
+    async def load(self, campaign_id: str, session_id: str) -> SessionHandle:
+        """Async :meth:`open_session`: any disk work runs in a worker thread, under the lock."""
+        key = (validate_campaign_id(campaign_id), validate_session_id(session_id))
+        async with self._lock_for(key):
+            handle = self._handles.get(key)
+            if handle is not None and not handle.needs_reload:
+                return handle
+            return await _finish_in_thread(self._current_handle, key)
+
+    # -- read-only views, safe on any thread ---------------------------------------------------
+
+    def peek_state(self, campaign_id: str, session_id: str) -> GameState:
+        """The loaded state, or a read-only fold of the log (never loads, repairs or recovers)."""
+        handle = self._handles.get((campaign_id, session_id))
+        if handle is not None and not handle.needs_reload:
+            return handle.state
+        return self.rebuild_state(campaign_id, session_id)
+
+    def open_sessions_snapshot(self) -> list[SessionKey]:
+        """Read-only :meth:`open_sessions` (the log still wins over ``session.json``)."""
+        return [
+            key
+            for key in find_open_sessions(self.paths)
+            if self.peek_state(*key).status != STATUS_ENDED
+        ]
+
+    def current_session_snapshot(self) -> SessionKey | None:
+        open_sessions = self.open_sessions_snapshot()
+        return open_sessions[0] if open_sessions else None
 
     def forget(self, campaign_id: str, session_id: str) -> None:
         """Drop the cached handle so the next access loads from disk as after a restart.
@@ -258,7 +334,9 @@ class Engine:
         clean = validate_event_input(event_type, data)
         key = (validate_campaign_id(campaign_id), validate_session_id(session_id))
         async with self._lock_for(key):
-            handle = self._current_handle(key)
+            handle = self._handles.get(key)
+            if handle is None or handle.needs_reload:
+                handle = await _finish_in_thread(self._current_handle, key)
             event, new_state, changes = self._prepare(handle, event_type, clean)
             write = asyncio.ensure_future(asyncio.to_thread(self._persist, key, event, changes))
             cancelled = False
@@ -280,7 +358,10 @@ class Engine:
     # -- sessions ------------------------------------------------------------------------------
 
     def open_sessions(self) -> list[SessionKey]:
-        """Sessions not ended, checked against their event logs (loading them if needed)."""
+        """Sessions not ended, checked against their event logs (loading them if needed).
+
+        Blocking, like :meth:`open_session`; request handlers use :meth:`open_sessions_snapshot`.
+        """
         return [
             key
             for key in find_open_sessions(self.paths)
@@ -293,18 +374,20 @@ class Engine:
         """Create the next session of a campaign; refused while any session is open."""
         validate_campaign_id(campaign_id)
         async with self._session_lock:
-            read_campaign(self.paths, campaign_id)  # 404 before 409 for an unknown campaign
-            open_now = self.open_sessions()
+            # 404 before 409 for an unknown campaign.
+            await asyncio.to_thread(read_campaign, self.paths, campaign_id)
+            open_now = await asyncio.to_thread(self.open_sessions_snapshot)
             if open_now:
                 cid, sid = open_now[0]
                 raise SessionAlreadyOpenError(f"session {sid} of campaign {cid} is still open")
             record = await asyncio.to_thread(
                 create_session_files, self.paths, campaign_id, name, options, self.clock()
             )
-            self.open_session(campaign_id, record["id"])
+            await self.load(campaign_id, record["id"])
             return record
 
     def current_session(self) -> SessionKey | None:
+        """Blocking, like :meth:`open_session`; see :meth:`current_session_snapshot`."""
         open_sessions = self.open_sessions()
         return open_sessions[0] if open_sessions else None
 

@@ -1,0 +1,220 @@
+// Shared REST client: the one request wrapper every API call goes through.
+//
+// It attaches the parent token in the X-Dnd-Token header (the only place the backend reads it;
+// never the URL), sends JSON, and turns the backend's error body
+// {"error": {"code", "message"}} into an ApiError with a stable `code`.
+// Adapted from the toybox project (MIT), same author.
+
+// Mirrors TOKEN_HEADER in src/dnd/core/auth.py; tests/test_auth.py checks that they match.
+export const TOKEN_HEADER = "X-Dnd-Token";
+export const TOKEN_STORAGE_KEY = "dnd.parentToken";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  // Seconds from the Retry-After header (sent with 423 pin_locked), or null.
+  readonly retryAfterSeconds: number | null;
+
+  constructor(status: number, code: string, message: string, retryAfterSeconds: number | null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+// --- token storage --------------------------------------------------------------------------
+//
+// The parent token lives only for the browser session (sessionStorage): closing the tab or the
+// browser signs the parent out. Never localStorage, never a cookie.
+
+export interface TokenStore {
+  get(): string | null;
+  set(token: string): void;
+  clear(): void;
+}
+
+export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+function browserSessionStorage(): StorageLike | null {
+  try {
+    if (typeof window === "undefined") return null;
+    return window.sessionStorage;
+  } catch {
+    return null; // storage disabled by the browser
+  }
+}
+
+export function memoryTokenStore(): TokenStore {
+  let value: string | null = null;
+  return {
+    get: () => value,
+    set: (token) => {
+      value = token;
+    },
+    clear: () => {
+      value = null;
+    },
+  };
+}
+
+export function sessionTokenStore(
+  storage: StorageLike | null = browserSessionStorage(),
+): TokenStore {
+  if (storage === null) return memoryTokenStore();
+  return {
+    get: () => {
+      try {
+        const token = storage.getItem(TOKEN_STORAGE_KEY);
+        return token !== null && token !== "" ? token : null;
+      } catch {
+        return null;
+      }
+    },
+    set: (token) => {
+      try {
+        storage.setItem(TOKEN_STORAGE_KEY, token);
+      } catch {
+        // quota or privacy mode: the token then lasts only until reload
+      }
+    },
+    clear: () => {
+      try {
+        storage.removeItem(TOKEN_STORAGE_KEY);
+      } catch {
+        // nothing to clear
+      }
+    },
+  };
+}
+
+// --- client ---------------------------------------------------------------------------------
+
+export interface FetchLike {
+  (input: string, init?: RequestInit): Promise<Response>;
+}
+
+export interface ApiClientOptions {
+  baseUrl?: string;
+  fetchImpl?: FetchLike;
+  tokens?: TokenStore;
+  // Called after a request that carried a token is refused as unauthenticated (the token has
+  // expired or was revoked); the stored token has already been cleared.
+  onUnauthorized?: () => void;
+}
+
+export interface RequestOptions {
+  signal?: AbortSignal;
+}
+
+export interface AuthStatus {
+  pin_set: boolean;
+}
+
+export interface TokenResponse {
+  token: string;
+}
+
+const UNAUTHENTICATED_CODES = new Set(["auth_required", "auth_invalid"]);
+
+function parseRetryAfter(value: string | null): number | null {
+  if (value === null) return null;
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds) : null;
+}
+
+function errorFromBody(status: number, body: unknown, retryAfter: number | null): ApiError {
+  if (typeof body === "object" && body !== null && "error" in body) {
+    const error = (body as { error: unknown }).error;
+    if (typeof error === "object" && error !== null) {
+      const rec = error as Record<string, unknown>;
+      if (typeof rec["code"] === "string") {
+        const message = typeof rec["message"] === "string" ? rec["message"] : rec["code"];
+        return new ApiError(status, rec["code"], message, retryAfter);
+      }
+    }
+  }
+  return new ApiError(status, "http_error", `request failed (${status})`, retryAfter);
+}
+
+export function isAbortError(err: unknown): boolean {
+  if (err === null || typeof err !== "object") return false;
+  return (err as { name?: unknown }).name === "AbortError";
+}
+
+export class ApiClient {
+  private readonly baseUrl: string;
+  private readonly fetchImpl: FetchLike;
+  readonly tokens: TokenStore;
+  private readonly onUnauthorized: () => void;
+
+  constructor(options: ApiClientOptions = {}) {
+    this.baseUrl = options.baseUrl ?? "";
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+    this.tokens = options.tokens ?? sessionTokenStore();
+    this.onUnauthorized = options.onUnauthorized ?? (() => undefined);
+  }
+
+  async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    if (!path.startsWith("/api/")) {
+      throw new Error(`API paths start with /api/: ${path}`);
+    }
+    const headers = new Headers(init.headers ?? {});
+    const token = this.tokens.get();
+    if (token !== null) {
+      headers.set(TOKEN_HEADER, token);
+    }
+    if (init.body !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    const resp = await this.fetchImpl(this.baseUrl + path, { ...init, headers });
+    const text = await resp.text();
+    let body: unknown = null;
+    if (text.length > 0) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = text;
+      }
+    }
+    if (!resp.ok) {
+      const error = errorFromBody(
+        resp.status,
+        body,
+        parseRetryAfter(resp.headers.get("Retry-After")),
+      );
+      if (resp.status === 401 && token !== null && UNAUTHENTICATED_CODES.has(error.code)) {
+        this.tokens.clear();
+        this.onUnauthorized();
+      }
+      throw error;
+    }
+    return body as T;
+  }
+
+  get<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+    return this.request<T>(path, { method: "GET", signal: opts.signal });
+  }
+
+  post<T>(path: string, body: unknown, opts: RequestOptions = {}): Promise<T> {
+    return this.request<T>(path, {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal: opts.signal,
+    });
+  }
+
+  getAuthStatus(opts: RequestOptions = {}): Promise<AuthStatus> {
+    return this.get<AuthStatus>("/api/auth/status", opts);
+  }
+
+  // First-run setup; the backend accepts it only from the host itself and only once.
+  setupPin(pin: string, opts: RequestOptions = {}): Promise<TokenResponse> {
+    return this.post<TokenResponse>("/api/auth/pin/setup", { pin }, opts);
+  }
+
+  loginPin(pin: string, opts: RequestOptions = {}): Promise<TokenResponse> {
+    return this.post<TokenResponse>("/api/auth/pin/login", { pin }, opts);
+  }
+}

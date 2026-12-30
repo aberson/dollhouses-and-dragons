@@ -35,6 +35,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Component tests (*.test.tsx) render into a DOM and drive it like a user.
+    environmentMatchGlobs: [["src/**/*.test.tsx", "jsdom"]],
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
   },
 });

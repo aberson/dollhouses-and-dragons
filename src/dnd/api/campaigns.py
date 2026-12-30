@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, ConfigDict, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
-from dnd.api.auth_stub import ParentSubject, require_parent
+from dnd.api.auth_dep import Parent, require_parent
 from dnd.api.deps import EngineDep, PathsDep
+from dnd.config import MAX_NAME_LENGTH
 from dnd.core.errors import SessionNotFoundError
 from dnd.storage.campaigns import (
     avatar_url,
@@ -20,9 +21,14 @@ from dnd.storage.campaigns import (
 from dnd.storage.paths import DataPaths, validate_campaign_id
 from dnd.storage.sessions import SessionOptions, list_session_ids, read_session
 
-router = APIRouter(prefix="/api/campaigns", tags=["campaigns"])
+# The router-level dependency runs before any other dependency of a route (including id
+# validation), so a request without a parent token learns nothing about the route's inputs.
+router = APIRouter(
+    prefix="/api/campaigns", tags=["campaigns"], dependencies=[Depends(require_parent)]
+)
 
-Parent = Annotated[ParentSubject, Depends(require_parent)]
+# Refused with 422 before any work; clean_name applies the same limit after trimming.
+NameField = Annotated[StrictStr, Field(max_length=MAX_NAME_LENGTH)]
 
 
 def campaign_id_param(cid: str) -> str:
@@ -36,13 +42,13 @@ CampaignId = Annotated[str, Depends(campaign_id_param)]
 class CreateCampaignBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: StrictStr
+    name: NameField
 
 
 class CreateSessionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: StrictStr
+    name: NameField
     options: SessionOptions
 
 

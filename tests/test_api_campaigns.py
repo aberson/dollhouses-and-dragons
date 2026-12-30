@@ -11,8 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dnd.api import campaigns as campaigns_api
-from dnd.app import create_app
 from dnd.config import Settings
+from helpers import local_client, make_app
 
 
 def _err(response: Any) -> tuple[int, str]:
@@ -145,7 +145,8 @@ def test_bad_campaign_id_in_url_refused(
     assert (status, code) == (400, "invalid_id")
     status, code = _err(_create_session(client, cid, valid_options))
     assert (status, code) == (400, "invalid_id")
-    assert list(data_dir.iterdir()) == []
+    # Only the auth database (created at startup) is there; no campaign folder or file.
+    assert [p.name for p in data_dir.iterdir() if not p.name.startswith("app.db")] == []
     assert sorted(p.name for p in around.iterdir()) == before  # nothing next to it either
 
 
@@ -263,10 +264,14 @@ def test_session_body_requires_name_and_options(client: TestClient) -> None:
 
 
 def test_restart_recovery_through_app_startup(
-    data_dir: Path, valid_options: dict[str, object], fake_clock: Callable[[], str]
+    data_dir: Path,
+    valid_options: dict[str, object],
+    fake_clock: Callable[[], str],
+    authorize: Callable[[TestClient], TestClient],
 ) -> None:
     settings = Settings(data_dir=data_dir)
-    with TestClient(create_app(settings, clock=fake_clock)) as first:
+    with local_client(make_app(settings, fake_clock)) as first:
+        authorize(first)
         cid = _create_campaign(first, "Adventure 1")
         sid = _create_session(first, cid, valid_options).json()["id"]
     events = data_dir / "campaigns" / cid / "sessions" / sid / "events.jsonl"
@@ -278,7 +283,8 @@ def test_restart_recovery_through_app_startup(
     }
     events.write_bytes(json.dumps(line).encode() + b"\n" + b'{"seq": 2, "ts": "2026-01')
 
-    with TestClient(create_app(settings, clock=fake_clock)) as second:
+    with local_client(make_app(settings, fake_clock)) as second:
+        authorize(second)
         # Recovery already ran in the lifespan, before this request.
         records = [json.loads(x) for x in events.read_text(encoding="utf-8").split("\n") if x]
         assert [r["type"] for r in records] == ["image_requested", "image_failed"]
@@ -297,14 +303,18 @@ def test_unknown_route_uses_error_shape(client: TestClient) -> None:
 
 
 def test_unexpected_error_keeps_the_error_envelope(
-    settings: Settings, fake_clock: Callable[[], str], monkeypatch: pytest.MonkeyPatch
+    settings: Settings,
+    fake_clock: Callable[[], str],
+    monkeypatch: pytest.MonkeyPatch,
+    authorize: Callable[[TestClient], TestClient],
 ) -> None:
     def broken(*args: object) -> None:
         raise RuntimeError("unexpected")
 
     monkeypatch.setattr(campaigns_api, "list_campaigns", broken)
-    app = create_app(settings, clock=fake_clock)
-    with TestClient(app, raise_server_exceptions=False) as client:
+    app = make_app(settings, fake_clock)
+    with local_client(app, raise_server_exceptions=False) as client:
+        authorize(client)
         assert _err(client.get("/api/campaigns")) == (500, "internal_error")
 
 

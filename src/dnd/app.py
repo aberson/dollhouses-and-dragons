@@ -2,33 +2,41 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Final
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from dnd.api import auth as auth_api
 from dnd.api import campaigns as campaigns_api
 from dnd.api import sessions as sessions_api
+from dnd.api.host_guard import HostAllowListMiddleware, allowed_hosts, lan_access_warning
 from dnd.clock import Clock, utc_now_iso
 from dnd.config import Settings, load_settings
-from dnd.core.errors import AppError
+from dnd.core.auth import prune_tokens
+from dnd.core.bind_guard import check_bind_safe
+from dnd.core.errors import AppError, FrontendNotBuiltError, NotFoundError, error_body
+from dnd.core.pin import pin_is_set
+from dnd.core.pin_rate_limit import KeyedPinRateLimiter
+from dnd.db import connect, db_path, init_db
 from dnd.game.engine import Engine
-from dnd.storage.paths import DataPaths
+from dnd.storage.paths import DataPaths, resolve_inside
 
 log = logging.getLogger(__name__)
 
 
-def error_body(code: str, message: str) -> dict[str, dict[str, str]]:
-    return {"error": {"code": code, "message": message}}
-
-
 async def _app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)
-    return JSONResponse(status_code=exc.status, content=error_body(exc.code, exc.message))
+    return JSONResponse(
+        status_code=exc.status, content=error_body(exc.code, exc.message), headers=exc.headers
+    )
 
 
 async def _validation_error_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -56,29 +64,159 @@ async def _unexpected_error_handler(request: Request, exc: Exception) -> JSONRes
     return JSONResponse(status_code=500, content=error_body("internal_error", "internal error"))
 
 
-def create_app(settings: Settings | None = None, clock: Clock = utc_now_iso) -> FastAPI:
-    """Build the app. ``settings`` defaults to :func:`dnd.config.load_settings`."""
+# --- the built frontend (frontend/dist) --------------------------------------------------------
+
+INDEX_FILE: Final = "index.html"
+ASSETS_DIRNAME: Final = "assets"
+# Top-level page routes that load the single-page app; React routes inside it (``routeFor``).
+SPA_PAGES: Final = ("parent", "child")
+_NOT_BUILT_MESSAGE: Final = "the frontend is not built; run `npm run build` in frontend/"
+
+
+def _index_response(dist: Path) -> FileResponse:
+    index = dist / INDEX_FILE
+    if not index.is_file():
+        raise FrontendNotBuiltError(_NOT_BUILT_MESSAGE)
+    # The page names hashed asset files, so it must be re-fetched after each build.
+    return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+def _asset_response(dist: Path, relative: str) -> FileResponse:
+    assets = dist / ASSETS_DIRNAME
+    if not assets.is_dir():
+        raise FrontendNotBuiltError(_NOT_BUILT_MESSAGE)
+    if relative == "":
+        raise NotFoundError("not found")
+    # resolve_inside refuses absolute and drive paths, ``..`` segments, device names and anything
+    # whose resolved form (after links) is outside ``assets``.
+    target = resolve_inside(assets, relative)
+    if not target.is_file():
+        raise NotFoundError("not found")
+    return FileResponse(target)
+
+
+def add_frontend_routes(app: FastAPI, dist: Path) -> None:
+    """Serve ``dist`` at ``/``, ``/parent``, ``/child`` (and sub-paths) and ``/assets/...``.
+
+    Explicit routes rather than a catch-all, so an unknown ``/api/...`` path still gets the JSON
+    404 (and a wrong method on an API route still gets 405). No page route ever serves a file
+    other than ``index.html``; files are served only from ``dist/assets``.
+    """
+
+    # Plain ``def``: the file checks are blocking calls, so they run in the threadpool.
+    def index_page() -> FileResponse:
+        return _index_response(dist)
+
+    def spa_page(rest: str) -> FileResponse:
+        return _index_response(dist)
+
+    def asset(rest: str) -> FileResponse:
+        return _asset_response(dist, rest)
+
+    app.add_api_route("/", index_page, methods=["GET"], include_in_schema=False)
+    for page in SPA_PAGES:
+        app.add_api_route(f"/{page}", index_page, methods=["GET"], include_in_schema=False)
+        app.add_api_route(
+            f"/{page}/{{rest:path}}", spa_page, methods=["GET"], include_in_schema=False
+        )
+    app.add_api_route(
+        f"/{ASSETS_DIRNAME}/{{rest:path}}", asset, methods=["GET"], include_in_schema=False
+    )
+
+
+def check_startup_bind(bind_host: str | None, database: Path) -> None:
+    """The bind guard: a non-loopback or unknown bind address needs a parent PIN.
+
+    Raises ``BindGuardError`` (code ``lan_bind_requires_pin``).
+    """
+    conn = connect(database)
+    try:
+        pin_set = pin_is_set(conn)
+    finally:
+        conn.close()
+    check_bind_safe(bind_host, pin_set=pin_set)
+
+
+def prepare_database(bind_host: str | None, database: Path) -> None:
+    """Startup database work: create the tables, run the bind guard, drop dead token rows."""
+    init_db(database)
+    log.info("auth database: %s", database)
+    check_startup_bind(bind_host, database)
+    conn = connect(database)
+    try:
+        pruned = prune_tokens(conn)
+    finally:
+        conn.close()
+    if pruned:
+        log.info("removed %d expired or revoked token(s)", pruned)
+
+
+def create_app(
+    settings: Settings | None = None,
+    clock: Clock = utc_now_iso,
+    *,
+    bind_host: str | None = None,
+) -> FastAPI:
+    """Build the app. ``settings`` defaults to :func:`dnd.config.load_settings`.
+
+    ``bind_host`` is the address the caller will really bind (``dnd.main`` passes the host it
+    hands to uvicorn). When it is ``None`` the bind address cannot be proven, so the lifespan
+    refuses to start unless a parent PIN is set (fails closed with ``lan_bind_requires_pin``).
+    """
     settings = settings or load_settings()
     paths = DataPaths(settings.data_dir)
     engine = Engine(paths, clock=clock)
+    database = db_path(paths.data_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.info("data directory: %s", paths.data_dir)
+        # Blocking file and SQLite work runs in a worker thread, never on the event loop.
+        # Defense in depth: dnd.main runs the same bind guard before uvicorn starts.
+        await asyncio.to_thread(prepare_database, bind_host, database)
+        lan_warning = lan_access_warning(bind_host, settings.lan_ip)
+        if lan_warning is not None:
+            log.warning("%s", lan_warning)
         if not paths.campaigns_dir.is_dir():
             log.warning("no campaigns folder yet under %s (fresh install?)", paths.data_dir)
-        recovered = engine.recover_open_sessions()
+        if (settings.frontend_dist / INDEX_FILE).is_file():
+            log.info("serving the built frontend from %s", settings.frontend_dist)
+        else:
+            log.warning("no built frontend at %s; run `npm run build`", settings.frontend_dist)
+        recovered = await asyncio.to_thread(engine.recover_open_sessions)
         if recovered:
             log.info("loaded open session(s): %s", recovered)
         yield
 
-    app = FastAPI(title="dollhouses-and-dragons", lifespan=lifespan)
+    # No /docs, /redoc or /openapi.json: they would describe the API to anyone on the network.
+    app = FastAPI(
+        title="dollhouses-and-dragons",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.settings = settings
     app.state.engine = engine
+    app.state.db_path = database
+    app.state.bind_host = bind_host
+    app.state.pin_limiter = KeyedPinRateLimiter()
     app.add_exception_handler(AppError, _app_error_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_error_handler)
     app.add_exception_handler(Exception, _unexpected_error_handler)
+    app.include_router(auth_api.router)
     app.include_router(campaigns_api.router)
     app.include_router(sessions_api.router)
+    add_frontend_routes(app, settings.frontend_dist)
+    # Runs before every route (and before the frontend pages): DNS-rebinding defense.
+    app.add_middleware(
+        HostAllowListMiddleware,
+        allowed=allowed_hosts(
+            settings.port,
+            lan_ip=settings.lan_ip,
+            bind_host=bind_host,
+            dev_port=settings.dev_port,
+        ),
+    )
     return app

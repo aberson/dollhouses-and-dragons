@@ -115,7 +115,9 @@ def read_campaign(paths: DataPaths, campaign_id: str) -> dict[str, Any]:
     if not file.is_file():
         raise CampaignNotFoundError("campaign not found")
     try:
-        data = read_json(file)
+        data = read_json(file)  # retries while Windows briefly refuses the read
+    except FileNotFoundError as exc:
+        raise CampaignNotFoundError("campaign not found") from exc
     except (json.JSONDecodeError, UnicodeDecodeError):
         data = None
     if not isinstance(data, dict):

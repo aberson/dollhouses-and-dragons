@@ -7,15 +7,31 @@ The API layer renders them as ``{"error": {"code": ..., "message": ...}}``.
 from __future__ import annotations
 
 
+def error_body(code: str, message: str) -> dict[str, dict[str, str]]:
+    """The one error body shape: ``{"error": {"code": ..., "message": ...}}``."""
+    return {"error": {"code": code, "message": message}}
+
+
 class AppError(Exception):
-    """Base class for refusals with a stable error code."""
+    """Base class for refusals with a stable error code.
+
+    ``headers`` (optional) are added to the HTTP response, for example ``Retry-After``.
+    """
 
     code: str = "app_error"
     status: int = 400
 
-    def __init__(self, message: str, *, code: str | None = None, status: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        status: int | None = None,
+        headers: dict[str, str] | None = None,
+    ):
         super().__init__(message)
         self.message = message
+        self.headers = headers
         if code is not None:
             self.code = code
         if status is not None:
@@ -72,3 +88,72 @@ class InvalidEventError(AppError):
 class EventLogCorruptError(AppError):
     code = "event_log_corrupt"
     status = 500
+
+
+# --- auth ----------------------------------------------------------------------------------------
+
+
+class AuthRequiredError(AppError):
+    """No token was presented."""
+
+    code = "auth_required"
+    status = 401
+
+
+class AuthInvalidError(AppError):
+    """The token is malformed, unknown, expired or revoked."""
+
+    code = "auth_invalid"
+    status = 401
+
+
+class AuthScopeForbiddenError(AppError):
+    """The token is valid but its scope may not use this route."""
+
+    code = "auth_scope_forbidden"
+    status = 403
+
+
+class PinFormatInvalidError(AppError):
+    code = "pin_format_invalid"
+    status = 422
+
+
+class PinNotSetError(AppError):
+    code = "pin_not_set"
+    status = 412
+
+
+class PinAlreadySetError(AppError):
+    code = "pin_already_set"
+    status = 409
+
+
+class PinSetupLoopbackOnlyError(AppError):
+    """PIN setup is accepted only from the host itself (a loopback peer address)."""
+
+    code = "pin_setup_loopback_only"
+    status = 403
+
+
+class PinInvalidError(AppError):
+    code = "pin_invalid"
+    status = 401
+
+
+class PinLockedError(AppError):
+    """Too many wrong PINs from this client; ``Retry-After`` carries the seconds left."""
+
+    code = "pin_locked"
+    status = 423
+
+
+class HostNotAllowedError(AppError):
+    """The request's ``Host`` header is not one of the server's own names (DNS rebinding)."""
+
+    code = "host_not_allowed"
+    status = 400
+
+
+class FrontendNotBuiltError(NotFoundError):
+    code = "frontend_not_built"

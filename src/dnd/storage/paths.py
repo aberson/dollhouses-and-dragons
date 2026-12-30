@@ -116,6 +116,9 @@ def session_number(session_id: str) -> int:
 def resolve_inside(data_dir: Path, relative: str | PurePath) -> Path:
     """Resolve ``relative`` under ``data_dir`` and refuse anything that escapes it.
 
+    The one inside-a-folder check: :class:`DataPaths` uses it for the data directory and the app
+    uses it for files served from the built frontend.
+
     Refused: absolute paths, Windows drive letters or UNC prefixes, ``..`` segments, any part
     that is a Windows reserved device name (``invalid_id``), and any path whose fully resolved
     form (after symlinks) is not inside the resolved data directory.
@@ -134,19 +137,8 @@ def resolve_inside(data_dir: Path, relative: str | PurePath) -> Path:
     base = data_dir.resolve()
     candidate = (base / posix).resolve()
     if not candidate.is_relative_to(base):
-        raise PathOutsideDataError("path is outside the data directory")
+        raise PathOutsideDataError("path is outside the allowed folder")
     return candidate
-
-
-def ensure_inside(data_dir: Path, path: Path) -> Path:
-    """Check that an already-built absolute path resolves inside ``data_dir``."""
-    if any(is_reserved_device_name(part) for part in path.parts):
-        raise InvalidIdError("reserved device names are not allowed")
-    base = data_dir.resolve()
-    resolved = path.resolve()
-    if not resolved.is_relative_to(base):
-        raise PathOutsideDataError("path is outside the data directory")
-    return resolved
 
 
 class DataPaths:

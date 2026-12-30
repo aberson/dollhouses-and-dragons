@@ -48,5 +48,27 @@ def write_json_atomic(path: Path, payload: Any) -> None:
         raise
 
 
+# The reader side of the same race: while os.replace swaps the file in, Windows can refuse an
+# open of the target with PermissionError (a sharing violation) for a moment. Retry with a short,
+# growing delay (0.45 s in total) so a poll does not turn that moment into a 500. Blocking:
+# call it from a worker thread, never on the event loop.
+_READ_ATTEMPTS: Final = 10
+_READ_RETRY_DELAY_S: Final = 0.01
+
+
 def read_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
+    """Read and parse a JSON file, retrying briefly while Windows refuses the open.
+
+    A missing file or bad JSON is not retried; the last PermissionError is raised if the file
+    stays locked.
+    """
+    for attempt in range(_READ_ATTEMPTS):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except PermissionError:
+            if attempt == _READ_ATTEMPTS - 1:
+                raise
+            time.sleep(_READ_RETRY_DELAY_S * (attempt + 1))
+            continue
+        return json.loads(text)
+    raise AssertionError("unreachable")  # pragma: no cover
