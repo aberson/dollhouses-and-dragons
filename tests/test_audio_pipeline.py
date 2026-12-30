@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -46,6 +47,37 @@ class Recognizer:
             language="en",
             duration_ms=50,
         )
+
+
+def test_repeated_refresh_keeps_one_live_listener(client, valid_options):
+    audio = client.app.state.audio
+    audio.disabled = False
+    capture = Capture()
+    factory = Mock(side_effect=[capture])
+    audio.capture_factory = factory
+    recognizer = Recognizer()
+    audio.recognizer_factory = lambda _: recognizer
+    cid, sid = open_session(client, options=valid_options)
+    assert capture.started.wait(3)
+
+    with authed(client, client.headers["X-Dnd-Token"], ["transcript"]) as ws:
+        client.put("/api/settings", json={"mic_paused": False}).raise_for_status()
+        repeat = client.post(
+            f"/api/campaigns/{cid}/sessions", json={"name": "Session 1", "options": valid_options}
+        )
+        assert repeat.status_code == 409
+        # Session creation refuses a repeated POST before reaching its refresh call.
+        client.portal.call(audio.refresh)
+        client.portal.call(capture.frames.put_nowait, np.array([4], dtype=np.int16))
+        factory.assert_called_once()
+        message = ws.receive_json()
+        assert message["topic"] == "transcript"
+        line = message["payload"]
+        assert line == {"ts": line["ts"], "text": "Utterance 4", "confidence": 0.75}
+        path = client.app.state.engine.paths.transcript_file(cid, sid)
+        assert [json.loads(row) for row in path.read_text().splitlines()] == [line]
+        assert recognizer.calls == [4]
+        assert_nothing_pending(ws)
 
 
 def test_segments_pause_resume_and_end(client, valid_options):
