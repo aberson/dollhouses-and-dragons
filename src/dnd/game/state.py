@@ -30,7 +30,8 @@ def _empty_title_detail() -> dict[str, str]:
 
 @dataclass
 class GameState:
-    """The section 3 game state, plus ``jobs`` (fold-internal; never shown to a client)."""
+    """The section 3 game state, plus ``jobs``, ``approved_images`` and ``rejected_images``
+    (fold-internal; never shown to a client)."""
 
     status: str = STATUS_LOBBY
     version: int = 0
@@ -46,6 +47,12 @@ class GameState:
     open_jobs: list[str] = field(default_factory=list)
     # job_id -> {"purpose", "seat"} for requested pictures that have no result yet.
     jobs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Every picture approved in this session (fold-internal): such a file is never deleted by a
+    # later reject, and a new result with the same content is not offered again.
+    approved_images: list[str] = field(default_factory=list)
+    # Every picture rejected in this session (fold-internal): its file is deleted, so a later
+    # result with the same content is refused rather than offered with no file behind it.
+    rejected_images: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """The client-facing shape (section 3 of the plan)."""
@@ -226,12 +233,19 @@ def _take_pending(state: GameState, image_id: str) -> dict[str, Any] | None:
 def _image_approved(state: GameState, event: Event) -> None:
     image_id = _text(event.data, "image_id")
     pending = _take_pending(state, image_id)
-    if pending is not None and pending["purpose"] == "scene":
+    if pending is None:
+        return
+    if image_id not in state.approved_images:
+        state.approved_images.append(image_id)
+    if pending["purpose"] == "scene":
         state.main_image_id = image_id
 
 
 def _image_rejected(state: GameState, event: Event) -> None:
-    _take_pending(state, _text(event.data, "image_id"))
+    image_id = _text(event.data, "image_id")
+    pending = _take_pending(state, image_id)
+    if pending is not None and image_id not in state.rejected_images:
+        state.rejected_images.append(image_id)
 
 
 def _steer_note(state: GameState, event: Event) -> None:

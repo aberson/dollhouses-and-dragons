@@ -6,14 +6,17 @@
 // call by the shared request wrapper. The WebSocket client (all topics) re-reads the view on each
 // session.state signal and whenever its socket is accepted (first connect and every reconnect);
 // when the server refuses the token (close 1008) it clears the token and the page goes back to
-// PIN login. A refresh that fails keeps the current page and shows the error above it.
+// PIN login. A refresh that fails keeps the current page and shows the error above it. An
+// images.pending message re-reads the view too; notices messages are listed above the page.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 
 import { ApiClient, ApiError, isAbortError } from "../shared/api";
 import type { ParentView } from "../shared/types";
 import type { WsClientOptions } from "../shared/wsClient";
+import { addNotice, Notices, parseNotice } from "./components/Notices";
+import type { NoticeItem } from "./components/Notices";
 import { PinLogin } from "./components/PinLogin";
 import { PinSetup } from "./components/PinSetup";
 import { Lobby } from "./pages/Lobby";
@@ -60,6 +63,12 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const reload = useCallback(() => setReloads((n) => n + 1), []);
+  const [notices, setNotices] = useState<NoticeItem[]>([]);
+  const nextNoticeId = useRef(1);
+  const dismissNotice = useCallback(
+    (id: number) => setNotices((list) => list.filter((n) => n.id !== id)),
+    [],
+  );
 
   useEffect(() => {
     const aborter = new AbortController();
@@ -85,7 +94,14 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
     const client = makeWs({
       getToken: () => api.tokens.get(),
       onEnvelope: (envelope) => {
-        if (envelope.topic === "session.state") reload();
+        if (envelope.topic === "session.state" || envelope.topic === "images.pending") reload();
+        if (envelope.topic === "notices") {
+          const notice = parseNotice(envelope.payload);
+          if (notice !== null) {
+            const id = nextNoticeId.current++;
+            setNotices((list) => addNotice(list, { ...notice, id }));
+          }
+        }
       },
       onReady: reload,
       clearToken: () => api.tokens.clear(),
@@ -98,12 +114,16 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   // A failed refresh keeps the page that is showing (and anything typed into it) and says so
   // above it; the next signal or change tries again. Only a first load that fails has no page.
   const page: SessionPage = view === undefined && error !== null ? "error" : pageFor(view);
-  const refreshError =
-    error !== null && page !== "error" ? (
-      <p role="alert" data-testid="session-refresh-error" style={{ color: "#c0392b" }}>
-        Could not refresh the session: {error}. Showing the last view.
-      </p>
-    ) : null;
+  const banner = (
+    <>
+      <Notices notices={notices} onDismiss={dismissNotice} />
+      {error !== null && page !== "error" ? (
+        <p role="alert" data-testid="session-refresh-error" style={{ color: "#c0392b" }}>
+          Could not refresh the session: {error}. Showing the last view.
+        </p>
+      ) : null}
+    </>
+  );
   switch (page) {
     case "loading":
       return <p>Loading the session...</p>;
@@ -116,21 +136,21 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
     case "setup":
       return (
         <>
-          {refreshError}
+          {banner}
           <Setup api={api} onSessionCreated={reload} />
         </>
       );
     case "lobby":
       return (
         <>
-          {refreshError}
+          {banner}
           <Lobby api={api} view={view!} onChanged={reload} />
         </>
       );
     case "play":
       return (
         <>
-          {refreshError}
+          {banner}
           <Play api={api} view={view!} onChanged={reload} />
         </>
       );

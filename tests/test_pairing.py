@@ -71,6 +71,8 @@ PAIRING_CODES = "/api/auth/pairing-codes"
 PAIR = "/api/auth/pair"
 CHILD_PROBE = "/api/probe/child"
 CHILD_ROUTE_PREFIX = "/api/child/"
+# The gated picture route takes a parent or a child token (tests/test_files_gate.py).
+FILES_ROUTE_PREFIX = "/api/files/"
 NO_TOKEN_ROUTES = {
     ("GET", "/api/auth/status"),
     ("POST", "/api/auth/pin/setup"),
@@ -758,7 +760,7 @@ def _parent_routes(app: FastAPI) -> list[tuple[str, str]]:
         if not context.path.startswith("/api") or context.path == CHILD_PROBE:
             continue
         # The child routes take a child token (tests/test_child_view.py refuses parents there).
-        if context.path.startswith(CHILD_ROUTE_PREFIX):
+        if context.path.startswith((CHILD_ROUTE_PREFIX, FILES_ROUTE_PREFIX)):
             continue
         for method in sorted(context.methods or ()):
             if (method, context.path) not in NO_TOKEN_ROUTES:

@@ -73,6 +73,8 @@ EXEMPT = {
     ("POST", "/api/auth/pair"),
 }
 CHILD_ROUTE_PREFIX = "/api/child/"
+# The gated picture route takes a parent or a child token (tests/test_files_gate.py).
+FILES_ROUTE_PREFIX = "/api/files/"
 TOKEN_SHAPE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
@@ -692,7 +694,7 @@ def test_c9_every_api_route_refuses_bad_tokens(anon_client: TestClient) -> None:
     for name, (headers, status, code) in _bad_tokens(anon_client).items():
         for method, path in routes:
             expected = (status, code)
-            if name == "child_scope" and path.startswith(CHILD_ROUTE_PREFIX):
+            if name == "child_scope" and path.startswith((CHILD_ROUTE_PREFIX, FILES_ROUTE_PREFIX)):
                 # The right scope for a child route, but bound to no open session: refused all
                 # the same (a parent token there is 403; tests/test_child_view.py).
                 expected = (401, "auth_invalid")

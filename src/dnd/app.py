@@ -14,9 +14,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from dnd.ai.codex_cli import CodexImageProvider
+from dnd.ai.image_jobs import ImageJobQueue, startup_cleanup
+from dnd.ai.providers import FakeImageProvider, ImageProvider
 from dnd.api import auth as auth_api
 from dnd.api import campaigns as campaigns_api
 from dnd.api import child as child_api
+from dnd.api import files as files_api
+from dnd.api import images as images_api
 from dnd.api import play as play_api
 from dnd.api import players as players_api
 from dnd.api import sessions as sessions_api
@@ -174,12 +179,20 @@ def end_session_auth(database: Path, campaign_id: str, session_id: str) -> None:
     log.info("session %s/%s ended: revoked %d child token(s)", campaign_id, session_id, tokens)
 
 
+def default_image_provider(settings: Settings) -> ImageProvider:
+    """The picture provider the settings name (``codex``, or ``fake`` for development)."""
+    if settings.image_provider == "fake":
+        return FakeImageProvider()
+    return CodexImageProvider()
+
+
 def create_app(
     settings: Settings | None = None,
     clock: Clock = utc_now_iso,
     *,
     bind_host: str | None = None,
     auth_now: AuthClock = utc_now,
+    image_provider: ImageProvider | None = None,
 ) -> FastAPI:
     """Build the app. ``settings`` defaults to :func:`dnd.config.load_settings`.
 
@@ -187,6 +200,7 @@ def create_app(
     hands to uvicorn). When it is ``None`` the bind address cannot be proven, so the lifespan
     refuses to start unless a parent PIN is set (fails closed with ``lan_bind_requires_pin``).
     ``auth_now`` is the clock for token and pairing-code expiry (tests move it forward).
+    ``image_provider`` defaults to the one the settings name (:func:`default_image_provider`).
     """
     settings = settings or load_settings()
     paths = DataPaths(settings.data_dir)
@@ -194,6 +208,10 @@ def create_app(
     engine = Engine(paths, clock=clock, pubsub=pubsub)
     database = db_path(paths.data_dir)
     engine.add_session_ended_hook(lambda cid, sid: end_session_auth(database, cid, sid))
+    work_root = settings.resolved_work_dir()
+    image_jobs = ImageJobQueue(
+        engine, image_provider or default_image_provider(settings), work_root
+    )
     hosts = allowed_hosts(
         settings.port,
         lan_ip=settings.lan_ip,
@@ -219,11 +237,18 @@ def create_app(
         recovered = await asyncio.to_thread(engine.recover_open_sessions)
         if recovered:
             log.info("loaded open session(s): %s", recovered)
+        # Restart recovery closed any unfinished picture job; drop what such jobs left behind.
+        log.info("picture job folder: %s", work_root)
+        leftovers = await asyncio.to_thread(startup_cleanup, paths, work_root, recovered)
+        if leftovers:
+            log.info("removed %d leftover picture job folder(s) or staging file(s)", leftovers)
         # Producers on other threads publish through pubsub.publish_threadsafe onto this loop.
         pubsub.bind_loop(asyncio.get_running_loop())
         try:
             yield
         finally:
+            # Kill running picture tools (whole process trees) before the loop goes away.
+            await image_jobs.shutdown()
             pubsub.bind_loop(None)
 
     # No /docs, /redoc or /openapi.json: they would describe the API to anyone on the network.
@@ -242,6 +267,7 @@ def create_app(
     app.state.pair_limiter = PairRateLimiter()
     app.state.auth_now = auth_now
     app.state.pubsub = pubsub
+    app.state.image_jobs = image_jobs
     # The WebSocket Origin allow-list is derived from the Host allow-list, never kept by hand.
     app.state.ws_origins = allowed_origins(hosts)
     app.state.ws_heartbeat = heartbeat_config()
@@ -256,6 +282,8 @@ def create_app(
     app.include_router(players_api.router)
     app.include_router(play_api.router)
     app.include_router(child_api.router)
+    app.include_router(images_api.router)
+    app.include_router(files_api.router)
     app.include_router(ws_server.build_router())
     add_frontend_routes(app, settings.frontend_dist)
     # Runs before every route, the WebSocket and the frontend pages: DNS-rebinding defense.

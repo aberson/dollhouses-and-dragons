@@ -158,6 +158,20 @@ function errorFromBody(status: number, body: unknown, retryAfter: number | null)
   return new ApiError(status, "http_error", `request failed (${status})`, retryAfter);
 }
 
+function parseBody(text: string): unknown {
+  if (text.length === 0) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+// The gated picture route (src/dnd/game/views.py image_url; GET /api/files/{cid}/{sid}/{id}).
+export function sessionImagePath(campaignId: string, sessionId: string, imageId: string): string {
+  return `/api/files/${campaignId}/${sessionId}/${imageId}`;
+}
+
 export function isAbortError(err: unknown): boolean {
   if (err === null || typeof err !== "object") return false;
   return (err as { name?: unknown }).name === "AbortError";
@@ -176,7 +190,9 @@ export class ApiClient {
     this.onUnauthorized = options.onUnauthorized ?? (() => undefined);
   }
 
-  async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  // Sends one request with the token header; a failed response becomes an ApiError (and a
+  // refused token is cleared). Returns the successful response, body unread.
+  private async send(path: string, init: RequestInit): Promise<Response> {
     if (!path.startsWith("/api/")) {
       throw new Error(`API paths start with /api/: ${path}`);
     }
@@ -189,19 +205,10 @@ export class ApiClient {
       headers.set("Content-Type", "application/json");
     }
     const resp = await this.fetchImpl(this.baseUrl + path, { ...init, headers });
-    const text = await resp.text();
-    let body: unknown = null;
-    if (text.length > 0) {
-      try {
-        body = JSON.parse(text);
-      } catch {
-        body = text;
-      }
-    }
     if (!resp.ok) {
       const error = errorFromBody(
         resp.status,
-        body,
+        parseBody(await resp.text()),
         parseRetryAfter(resp.headers.get("Retry-After")),
       );
       if (resp.status === 401 && token !== null && UNAUTHENTICATED_CODES.has(error.code)) {
@@ -210,7 +217,20 @@ export class ApiClient {
       }
       throw error;
     }
-    return body as T;
+    return resp;
+  }
+
+  async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const resp = await this.send(path, init);
+    return parseBody(await resp.text()) as T;
+  }
+
+  // A picture (or any file) through the same wrapper: the token goes in the header, never the
+  // URL. Pages show it from an object URL (URL.createObjectURL), because an <img src> cannot
+  // send the header.
+  async getBlob(path: string, opts: RequestOptions = {}): Promise<Blob> {
+    const resp = await this.send(path, { method: "GET", signal: opts.signal });
+    return resp.blob();
   }
 
   get<T>(path: string, opts: RequestOptions = {}): Promise<T> {

@@ -8,7 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHILD_TOKEN_STORAGE_KEY, TOKEN_HEADER, TOKEN_STORAGE_KEY } from "../shared/api";
 import { installFakeWebSocket } from "../shared/fakeSocket.testutil";
 import type { FakeSocket } from "../shared/fakeSocket.testutil";
-import { apiError, callsTo, fakeServer, json } from "../shared/fakeServer.testutil";
+import {
+  apiError,
+  callsTo,
+  fakeObjectUrls,
+  fakeServer,
+  json,
+  picture,
+} from "../shared/fakeServer.testutil";
 import type { ChildActionSet, ChildView } from "../shared/types";
 import { MAX_BACKOFF_MS } from "../shared/wsClient";
 import ChildApp from "./App";
@@ -240,8 +247,12 @@ describe("ChildApp", () => {
 
   it("shows the scene title in the main area until a picture exists", async () => {
     window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+    const urls = fakeObjectUrls();
     let view = childView({ status: "playing", scene_title: "Mossy Glade" });
-    const calls = fakeServer({ "GET /api/child/view": () => json(200, view) });
+    const calls = fakeServer({
+      "GET /api/child/view": () => json(200, view),
+      "GET /api/files/adventure-1/session-001/img-0123456789ab.jpg": () => picture(),
+    });
     render(<ChildApp />);
     expect((await screen.findByTestId("scene-title")).textContent).toBe("Mossy Glade");
     expect(screen.getByTestId("child-main").textContent).toBe("Mossy Glade");
@@ -255,7 +266,11 @@ describe("ChildApp", () => {
       sockets[0]!.triggerMessage({ type: "ready" });
     });
     await waitFor(() => expect(callsTo(calls, "GET", "/api/child/view")).toHaveLength(2));
+    // The approved picture replaces the title once it has loaded (child/mainPicture.test.tsx).
     await waitFor(() => expect(screen.queryByTestId("scene-title")).toBeNull());
+    expect(screen.getByTestId("main-picture").getAttribute("src")).toBe("blob:fake-1");
+    cleanup();
+    urls.restore();
   });
 
   it("one tap on a choice picks it without speaking; its ? button speaks it and does not pick", async () => {

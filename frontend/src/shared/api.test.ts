@@ -6,6 +6,7 @@ import {
   TOKEN_HEADER,
   TOKEN_STORAGE_KEY,
   memoryTokenStore,
+  sessionImagePath,
   sessionTokenStore,
 } from "./api";
 import type { StorageLike } from "./api";
@@ -196,5 +197,56 @@ describe("session token store", () => {
     const store = sessionTokenStore();
     store.set(TOKEN);
     expect(store.get()).toBe(TOKEN);
+  });
+});
+
+describe("getBlob (pictures)", () => {
+  it("fetches through the wrapper with the token header, never in the URL", async () => {
+    const { fetchImpl, calls } = fakeFetch(
+      () => new Response(new TextEncoder().encode("JPEG"), { status: 200 }),
+    );
+    const tokens = memoryTokenStore();
+    tokens.set(TOKEN);
+    const api = new ApiClient({ fetchImpl, tokens });
+    const path = sessionImagePath("adventure-1", "session-001", "img-0123456789ab.jpg");
+    expect(path).toBe("/api/files/adventure-1/session-001/img-0123456789ab.jpg");
+    const blob = await api.getBlob(path);
+    expect(await blob.text()).toBe("JPEG");
+    expect(calls[0]!.url).toBe(path);
+    expect(calls[0]!.url).not.toContain(TOKEN);
+    expect(headerOf(calls[0]!, TOKEN_HEADER)).toBe(TOKEN);
+    expect(calls[0]!.init.method).toBe("GET");
+  });
+
+  it("turns a refusal into an ApiError with its code", async () => {
+    const { fetchImpl } = fakeFetch(
+      () =>
+        new Response(JSON.stringify({ error: { code: "not_approved", message: "no" } }), {
+          status: 403,
+        }),
+    );
+    const api = new ApiClient({ fetchImpl, tokens: memoryTokenStore() });
+    await expect(api.getBlob("/api/files/a/session-001/img-0123456789ab.jpg")).rejects.toMatchObject({
+      status: 403,
+      code: "not_approved",
+    });
+  });
+
+  it("clears a refused token like every other call", async () => {
+    const { fetchImpl } = fakeFetch(
+      () =>
+        new Response(JSON.stringify({ error: { code: "auth_invalid", message: "no" } }), {
+          status: 401,
+        }),
+    );
+    const tokens = memoryTokenStore();
+    tokens.set(TOKEN);
+    const onUnauthorized = vi.fn();
+    const api = new ApiClient({ fetchImpl, tokens, onUnauthorized });
+    await expect(api.getBlob("/api/files/a/session-001/img-0123456789ab.jpg")).rejects.toBeInstanceOf(
+      ApiError,
+    );
+    expect(tokens.get()).toBeNull();
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 });

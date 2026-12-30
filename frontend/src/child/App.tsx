@@ -1,7 +1,8 @@
 // Child screen. Without a child token it shows the pairing screen; with one it shows the child
 // view from GET /api/child/view: per-child, the seat header (avatar placeholder top left, name top
-// middle); on a shared party screen, every seat. The main area shows the scene title (until
-// pictures arrive) and, over its lower middle, the action buttons: one tap picks
+// middle); on a shared party screen, every seat. The main area shows the approved main picture
+// (fetched with the child token and shown from an object URL), or the scene title until there is
+// one, and, over its lower middle, the action buttons: one tap picks
 // (POST /api/child/pick), the "?" beside each reads it aloud. The screen is kept awake while
 // paired (Screen Wake Lock, where the browser has it).
 //
@@ -25,6 +26,7 @@ import {
 import type { ChildView, VersionResponse } from "../shared/types";
 import type { WsClientOptions } from "../shared/wsClient";
 import { ActionButtons } from "./components/ActionButtons";
+import { MainPicture } from "./components/MainPicture";
 import { PairScreen } from "./components/PairScreen";
 import { PartyHeader } from "./components/PartyHeader";
 import { SeatHeader } from "./components/SeatHeader";
@@ -152,10 +154,17 @@ function ChildScreen(props: ChildScreenProps): JSX.Element {
         }}
       >
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          {view.main_image_url === null && view.scene_title !== "" && (
-            <h2 data-testid="scene-title" style={{ fontSize: 48, textAlign: "center", margin: 16 }}>
-              {view.scene_title}
-            </h2>
+          {view.main_image_url !== null ? (
+            <MainPicture api={api} path={view.main_image_url} sceneTitle={view.scene_title} />
+          ) : (
+            view.scene_title !== "" && (
+              <h2
+                data-testid="scene-title"
+                style={{ fontSize: 48, textAlign: "center", margin: 16 }}
+              >
+                {view.scene_title}
+              </h2>
+            )
           )}
         </div>
         {actionSet !== null && (

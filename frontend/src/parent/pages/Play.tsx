@@ -1,14 +1,16 @@
 // Play page: run the session by hand. The state panel (with the adventure seed) sets the scene,
 // the activity and the cast; the action set editor shows buttons to everyone or to one seat; the
-// picks panel shows each seat's pick and resolves the action. Every change re-reads the parent
-// view (onChanged); the session.state signal does the same for changes made elsewhere, such as a
-// child's pick.
+// picks panel shows each seat's pick and resolves the action. The pictures panel asks for a
+// picture ("Picture now") and approves or rejects the pictures that arrive. Every change re-reads
+// the parent view (onChanged); the session.state signal does the same for changes made elsewhere,
+// such as a child's pick or a finished picture.
 
 import type { JSX } from "react";
 
 import type { ApiClient } from "../../shared/api";
 import type { ParentView } from "../../shared/types";
 import { ActionSetEditor, seatName } from "../components/ActionSetEditor";
+import { PendingPictures } from "../components/PendingPictures";
 import { PicksPanel } from "../components/PicksPanel";
 import { StatePanel } from "../components/StatePanel";
 
@@ -50,6 +52,15 @@ export function Play(props: PlayProps): JSX.Element {
           onChanged={onChanged}
         />
         <div>
+          <PendingPictures
+            api={api}
+            campaignId={campaign.id}
+            sessionId={session.id}
+            pending={state.pending_images}
+            openJobs={state.open_jobs.length}
+            mainImageId={state.main_image_id}
+            onChanged={onChanged}
+          />
           <ActionSetEditor
             api={api}
             sessionId={session.id}

@@ -15,6 +15,10 @@ Environment variables (all optional):
   answer 404 ``frontend_not_built``.
 - ``DND_WS_PING_INTERVAL_SEC`` / ``DND_WS_PING_TIMEOUT_SEC``: WebSocket heartbeat cadence
   (defaults below; read by ``ws/heartbeat.py``).
+- ``DND_IMAGE_PROVIDER``: ``codex`` (default; the Codex command-line tool) or ``fake`` (a
+  built-in picture maker for development and tests, no tool needed).
+- ``DND_WORK_DIR``: the folder that holds one fresh, empty folder per picture job (default
+  ``<data dir>/image-jobs``). Leftover job folders in it are removed at startup.
 
 A port variable that is not a whole number in 1-65535 is refused with a message naming it.
 """
@@ -45,6 +49,29 @@ DEFAULT_PICTURE_INTERVAL_S: Final = 60
 MIN_PLAYERS: Final = 1
 MAX_PLAYERS: Final = 8
 MAX_NAME_LENGTH: Final = 100
+
+# Pictures (plan sections 3, 4 and 8). Picture jobs run in the background, at most
+# ``IMAGE_JOB_CONCURRENCY`` at once; a request is refused (409 ``image_queue_full``) while
+# ``MAX_OPEN_IMAGE_JOBS`` jobs (running plus waiting) are open in the session.
+IMAGE_JOB_CONCURRENCY: Final = 2
+# Room for the shelf's pre-generation (up to 12 pictures) plus scene pictures and avatars.
+MAX_OPEN_IMAGE_JOBS: Final = 24
+# One Codex picture call takes about 45 seconds; past this its whole process tree is killed.
+CODEX_IMAGE_TIMEOUT_S: Final = 120.0
+# Stored scene pictures: JPEG, at most this many pixels on the long side, at this quality.
+SCENE_IMAGE_MAX_EDGE: Final = 1280
+IMAGE_JPEG_QUALITY: Final = 85
+# The provider's file is refused above these (decompression-bomb and size guards); the tool's
+# normal output is about 1536x1024 and 3 MB.
+MAX_SOURCE_IMAGE_PIXELS: Final = 40_000_000
+MAX_SOURCE_IMAGE_BYTES: Final = 40 * 1024 * 1024
+# The longest picture prompt sent to the tool (style rules and output rule included).
+MAX_IMAGE_PROMPT_CHARS: Final = 2000
+# At shutdown, how long to wait for running picture jobs to stop after their tools are killed.
+IMAGE_JOB_SHUTDOWN_GRACE_S: Final = 20.0
+IMAGE_PROVIDERS: Final[tuple[str, ...]] = ("codex", "fake")
+DEFAULT_IMAGE_PROVIDER: Final = "codex"
+WORK_DIRNAME: Final = "image-jobs"
 
 
 MIN_PORT: Final = 1
@@ -125,6 +152,23 @@ class Settings:
     lan_ip: str | None = None
     data_dir: Path = DEFAULT_DATA_DIR
     frontend_dist: Path = DEFAULT_FRONTEND_DIST
+    image_provider: str = DEFAULT_IMAGE_PROVIDER
+    # None: ``<data_dir>/image-jobs`` (see :meth:`resolved_work_dir`).
+    work_dir: Path | None = None
+
+    def resolved_work_dir(self) -> Path:
+        """The folder holding the per-job folders (absolute)."""
+        base = self.work_dir if self.work_dir is not None else self.data_dir / WORK_DIRNAME
+        return base.resolve()
+
+
+def _image_provider_env(name: str) -> str:
+    raw = (os.environ.get(name) or "").strip().lower()
+    if raw == "":
+        return DEFAULT_IMAGE_PROVIDER
+    if raw not in IMAGE_PROVIDERS:
+        raise ValueError(f"{name} must be one of {', '.join(IMAGE_PROVIDERS)}, not {raw!r}")
+    return raw
 
 
 def load_settings() -> Settings:
@@ -134,6 +178,7 @@ def load_settings() -> Settings:
     lan_ip = _lan_ip_env("DND_LAN_IP")
     dist_raw = os.environ.get("DND_FRONTEND_DIST")
     frontend_dist = Path(dist_raw) if dist_raw else DEFAULT_FRONTEND_DIST
+    work_raw = os.environ.get("DND_WORK_DIR")
     return Settings(
         host=os.environ.get("DND_HOST") or DEFAULT_HOST,
         port=_int_env("DND_PORT", DEFAULT_PORT),
@@ -141,4 +186,6 @@ def load_settings() -> Settings:
         lan_ip=lan_ip,
         data_dir=data_dir.resolve(),
         frontend_dist=frontend_dist.resolve(),
+        image_provider=_image_provider_env("DND_IMAGE_PROVIDER"),
+        work_dir=Path(work_raw).resolve() if work_raw else None,
     )

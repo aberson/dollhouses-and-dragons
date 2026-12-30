@@ -1,0 +1,509 @@
+"""The background picture queue: two jobs at a time, results as pending pictures.
+
+A parent request (``POST /api/sessions/{sid}/images/request``, also the "picture now" button)
+calls :meth:`ImageJobQueue.request_scene`. Under the session's lock (:meth:`Engine.transact`) it
+checks the session is playing and that fewer than :data:`dnd.config.MAX_OPEN_IMAGE_JOBS` jobs are
+open (409 ``image_queue_full`` otherwise), builds the prompt (``ai/prompts.py``) and appends
+``image_requested {job_id, purpose: "scene", prompt}``. The ``job_id`` is ``job-<seq>``, the seq
+of that very event. The request returns at once; the job runs as an asyncio task.
+
+At most :data:`dnd.config.IMAGE_JOB_CONCURRENCY` jobs run at once (a semaphore); the rest wait
+in order. A running job's blocking work runs in a worker thread: make a fresh, empty job folder
+under the work folder, call the provider, check and store the picture
+(:func:`dnd.storage.images.store_picture`), and remove the job folder with its contents by exact
+paths. The worker thread never touches the engine: it hands its result back to the job's
+coroutine on the event loop, which appends the result through the engine:
+
+* ``image_ready {job_id, image_id}``, then ``images.pending`` is published;
+* ``image_failed {job_id, reason}`` on any failure (provider failure, timeout, missing tool, a
+  refused file, an unexpected error), then ``images.pending`` and a ``notices`` message
+  (``source: "image"``) are published. Nothing is raised: play goes on.
+
+A result whose picture is already pending or was approved earlier (the same content hash) is
+appended as ``image_failed`` with reason ``duplicate`` and the existing file is left alone.
+
+**Shutdown** (:meth:`ImageJobQueue.shutdown`, from the app's lifespan): every job's cancel flag is
+set, which kills a running tool's whole process tree (``ai/proc.py``); waiting jobs end without
+running. Each appends ``image_failed`` (``cancelled`` or ``shutdown``) while the loop still runs;
+whatever cannot be appended is closed by restart recovery (``reason: "restart"``). Staging files
+are removed by the store's own cleanup, job folders by the job's.
+
+A result whose picture was rejected earlier in the session (the same content hash) is appended as
+``image_failed`` with reason ``rejected`` and its file is deleted: the reject deletes that file,
+so the picture is never offered again with no file behind it.
+
+**Job folders** are named ``<job id>-<8 hex>`` and hold a marker file (``.dnd-image-job``, the
+job id) written at creation, plus the fresh, empty ``run`` folder the provider works in.
+
+**Startup** (:func:`startup_cleanup`): leftover job folders in the work folder (name pattern AND
+marker; never a link or junction) and leftover staging files in each open session's ``images/``
+folder are removed, so a crash never makes them accumulate. Anything else in the work folder is
+left untouched, whatever ``DND_WORK_DIR`` points at.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import copy
+import logging
+import os
+import re
+import secrets
+import stat
+import threading
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final
+
+from dnd.ai.prompts import scene_picture_prompt
+from dnd.ai.providers import ImageProvider, ImageProviderError
+from dnd.api.play import require_playing
+from dnd.config import (
+    IMAGE_JOB_CONCURRENCY,
+    IMAGE_JOB_SHUTDOWN_GRACE_S,
+    MAX_OPEN_IMAGE_JOBS,
+    SCENE_IMAGE_MAX_EDGE,
+)
+from dnd.core.errors import AppError, ImageQueueFullError
+from dnd.game.engine import Engine
+from dnd.game.events import Event
+from dnd.game.state import GameState
+from dnd.storage.images import BadPictureError, delete_picture, store_picture, sweep_staging
+from dnd.storage.paths import DataPaths, validate_job_id
+from dnd.storage.sessions import read_session
+from dnd.ws.topics import Topic, notice_payload
+
+log = logging.getLogger(__name__)
+
+PURPOSE_SCENE: Final = "scene"
+# Reasons the queue itself gives (providers give theirs: see providers.py).
+REASON_BAD_PICTURE: Final = "bad_picture"
+REASON_DUPLICATE: Final = "duplicate"
+REASON_REJECTED: Final = "rejected"
+REASON_SHUTDOWN: Final = "shutdown"
+REASON_ERROR: Final = "error"
+
+_REASON_TEXT: Final = {
+    "tool_missing": "the picture tool is not installed or not found",
+    "tool_failed": "the picture tool reported a problem",
+    "timeout": "the picture tool took too long",
+    "cancelled": "the job was stopped",
+    "no_picture": "the picture tool made no picture",
+    REASON_BAD_PICTURE: "the picture file could not be used",
+    REASON_DUPLICATE: "the same picture is already here",
+    REASON_REJECTED: "the same picture was turned down earlier",
+    REASON_SHUTDOWN: "the server was stopping",
+    REASON_ERROR: "something went wrong",
+}
+
+SessionKey = tuple[str, str]
+
+# Job folders: ``<job id>-<8 hex>`` directly under the work folder, each holding a marker file
+# with its job id and the provider's ``run`` folder. Startup cleanup removes only such folders.
+JOB_MARKER_NAME: Final = ".dnd-image-job"
+JOB_RUN_DIRNAME: Final = "run"
+_JOB_DIR_RE: Final = re.compile(r"(job-[1-9][0-9]{0,9})-[0-9a-f]{8}")
+_JOB_DIR_ATTEMPTS: Final = 20
+_MARKER_MAX_BYTES: Final = 64
+
+
+def failure_notice_text(reason: str) -> str:
+    why = _REASON_TEXT.get(reason, reason)
+    return f"A picture could not be made ({why}). Play goes on; press Picture now to try again."
+
+
+def job_id_for(seq: int) -> str:
+    return validate_job_id(f"job-{seq}")
+
+
+# --- job folders ---------------------------------------------------------------------------------
+
+
+def _unlink_entry(path: Path) -> None:
+    try:
+        os.unlink(path)
+    except PermissionError:
+        # A read-only file (or a directory link, which only rmdir removes).
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            os.unlink(path)
+        except OSError:
+            os.rmdir(path)
+    except IsADirectoryError:
+        os.rmdir(path)
+
+
+def _remove_contents(folder: Path) -> None:
+    with os.scandir(folder) as scan:
+        entries = list(scan)
+    for entry in entries:
+        path = Path(entry.path)
+        if entry.is_symlink() or path.is_junction():
+            _unlink_entry(path)  # the link itself; never what it points to
+        elif entry.is_dir(follow_symlinks=False):
+            _remove_contents(path)
+            os.rmdir(path)
+        else:
+            _unlink_entry(path)
+
+
+def remove_job_dir(job_dir: Path, work_root: Path) -> None:
+    """Remove a job folder and everything in it, each entry by its exact path.
+
+    Refuses anything that is not a direct child folder of ``work_root``. Links inside are
+    removed as links; their targets are never touched.
+    """
+    root = work_root.resolve()
+    if job_dir.is_symlink() or job_dir.is_junction():
+        raise ValueError(f"refusing to remove a linked job folder: {job_dir}")
+    if job_dir.resolve().parent != root:
+        raise ValueError(f"refusing to remove a folder outside the work folder: {job_dir}")
+    if not job_dir.exists():
+        return
+    _remove_contents(job_dir)
+    os.rmdir(job_dir)
+
+
+def make_job_dir(work_root: Path, job_id: str) -> Path:
+    """A uniquely named job folder ``<job id>-<8 hex>`` holding its marker file.
+
+    The marker (:data:`JOB_MARKER_NAME`, holding the job id) is written before anything else, so
+    :func:`startup_cleanup` can tell this app's job folders from anything else in the work
+    folder. The provider works in the fresh, empty :data:`JOB_RUN_DIRNAME` folder inside it
+    (:func:`job_run_dir`).
+    """
+    validate_job_id(job_id)
+    work_root.mkdir(parents=True, exist_ok=True)
+    for _ in range(_JOB_DIR_ATTEMPTS):
+        job_dir = work_root / f"{job_id}-{secrets.token_hex(4)}"
+        try:
+            os.mkdir(job_dir)
+        except FileExistsError:
+            continue
+        with (job_dir / JOB_MARKER_NAME).open("x", encoding="ascii") as marker:
+            marker.write(job_id)
+        os.mkdir(job_dir / JOB_RUN_DIRNAME)
+        return job_dir
+    raise OSError(f"could not make a fresh job folder for {job_id}")  # pragma: no cover
+
+
+def job_run_dir(job_dir: Path) -> Path:
+    """The fresh, empty folder inside a job folder where the provider makes its picture."""
+    return job_dir / JOB_RUN_DIRNAME
+
+
+def is_job_dir(entry: os.DirEntry[str]) -> bool:
+    """Whether a work-folder entry is a job folder this app made (name pattern AND marker).
+
+    Links and junctions never count, and the marker must be a plain file holding the job id
+    that the folder's name starts with.
+    """
+    match = _JOB_DIR_RE.fullmatch(entry.name)
+    if match is None:
+        return False
+    path = Path(entry.path)
+    if entry.is_symlink() or path.is_junction() or not entry.is_dir(follow_symlinks=False):
+        return False
+    marker = path / JOB_MARKER_NAME
+    try:
+        info = marker.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _MARKER_MAX_BYTES:
+            return False
+        if marker.is_junction():  # pragma: no cover - a junction is a folder, not S_ISREG
+            return False
+        text = marker.read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return False
+    return text == match.group(1)
+
+
+def startup_cleanup(paths: DataPaths, work_root: Path, sessions: Iterable[SessionKey]) -> int:
+    """Remove leftover job folders and staging files (blocking; before any job runs).
+
+    Only folders :func:`is_job_dir` recognizes are removed (each entry by its exact path, links
+    as links). Anything else in the work folder is left untouched and reported in one log line,
+    whatever ``DND_WORK_DIR`` points at.
+    """
+    removed = 0
+    skipped: list[str] = []
+    if work_root.is_dir() and not work_root.is_symlink() and not work_root.is_junction():
+        with os.scandir(work_root) as scan:
+            entries = list(scan)
+        for entry in entries:
+            if not is_job_dir(entry):
+                skipped.append(entry.name)
+                continue
+            try:
+                remove_job_dir(Path(entry.path), work_root)
+                removed += 1
+            except (OSError, ValueError) as exc:
+                log.warning("could not remove leftover job folder %s: %s", entry.path, exc)
+    if skipped:
+        shown = ", ".join(sorted(skipped)[:5]) + (" ..." if len(skipped) > 5 else "")
+        log.info(
+            "left %d entr%s in the picture work folder %s alone (not job folders): %s",
+            len(skipped),
+            "y" if len(skipped) == 1 else "ies",
+            work_root,
+            shown,
+        )
+    for cid, sid in sessions:
+        removed += sweep_staging(paths.images_dir(cid, sid))
+    return removed
+
+
+# --- the queue -----------------------------------------------------------------------------------
+
+
+@dataclass
+class _Job:
+    campaign_id: str
+    session_id: str
+    job_id: str
+    prompt: str
+    cancel: threading.Event = field(default_factory=threading.Event)
+    task: asyncio.Task[None] | None = None
+
+    @property
+    def key(self) -> SessionKey:
+        return (self.campaign_id, self.session_id)
+
+
+def _pending_ids(state: GameState) -> set[str]:
+    return {p["image_id"] for p in state.pending_images}
+
+
+class ImageJobQueue:
+    """See the module docstring. Every method runs on the event loop."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        provider: ImageProvider,
+        work_root: Path,
+        *,
+        concurrency: int = IMAGE_JOB_CONCURRENCY,
+        max_open: int = MAX_OPEN_IMAGE_JOBS,
+        max_edge: int = SCENE_IMAGE_MAX_EDGE,
+        shutdown_grace_s: float = IMAGE_JOB_SHUTDOWN_GRACE_S,
+    ) -> None:
+        if concurrency < 1 or max_open < 1:
+            raise ValueError("concurrency and max_open must be at least 1")
+        self.engine = engine
+        self.provider = provider
+        self.work_root = work_root
+        self.max_open = max_open
+        self.max_edge = max_edge
+        self.shutdown_grace_s = shutdown_grace_s
+        self._concurrency = concurrency
+        # Made on first use, per event loop (a test may run the same app on a second loop).
+        self._semaphore: asyncio.Semaphore | None = None
+        self._semaphore_loop: asyncio.AbstractEventLoop | None = None
+        self._jobs: dict[tuple[str, str, str], _Job] = {}
+        self._stopping = False
+
+    def _slots(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        if self._semaphore is None or self._semaphore_loop is not loop:
+            self._semaphore = asyncio.Semaphore(self._concurrency)
+            self._semaphore_loop = loop
+        return self._semaphore
+
+    @property
+    def active_jobs(self) -> int:
+        return len(self._jobs)
+
+    # -- requests ----------------------------------------------------------------------------------
+
+    def _decide_request(
+        self, state: GameState, seed: dict[str, Any] | None
+    ) -> Sequence[tuple[str, object]]:
+        require_playing(state)
+        if len(state.open_jobs) >= self.max_open:
+            raise ImageQueueFullError(
+                f"{len(state.open_jobs)} pictures are already being made; wait for one to finish"
+            )
+        job_id = job_id_for(state.version + 1)
+        prompt = scene_picture_prompt(state, seed)
+        return [("image_requested", {"job_id": job_id, "purpose": PURPOSE_SCENE, "prompt": prompt})]
+
+    async def request_scene(self, campaign_id: str, session_id: str) -> Event:
+        """Append ``image_requested`` for a scene picture and start its job in the background."""
+        if self._stopping:
+            raise AppError("the server is stopping", code="server_stopping", status=503)
+        record = await asyncio.to_thread(read_session, self.engine.paths, campaign_id, session_id)
+        options = record.get("options")
+        seed = options.get("seed") if isinstance(options, dict) else None
+        events = await self.engine.transact(
+            campaign_id,
+            session_id,
+            lambda state: self._decide_request(state, seed if isinstance(seed, dict) else None),
+        )
+        event = events[-1]
+        job_id = event.data["job_id"]
+        if job_id != job_id_for(event.seq):  # pragma: no cover - the writer assigns seq + 1
+            log.error("job id %s does not match its event seq %d", job_id, event.seq)
+        job = _Job(campaign_id, session_id, job_id, event.data["prompt"])
+        self._jobs[(campaign_id, session_id, job_id)] = job
+        job.task = asyncio.create_task(self._run(job), name=f"image-{job_id}")
+        return event
+
+    # -- running -----------------------------------------------------------------------------------
+
+    def _work(self, job: _Job) -> str:
+        """The blocking part of a job (worker thread): returns the stored image id."""
+        images_dir = self.engine.paths.images_dir(job.campaign_id, job.session_id)
+        job_dir = make_job_dir(self.work_root, job.job_id)
+        run_dir = job_run_dir(job_dir)
+        try:
+            produced = self.provider.generate(job.prompt, run_dir, job.cancel)
+            # Accept only a file the provider left inside this job's own folder.
+            if not produced.resolve().is_relative_to(run_dir.resolve()):
+                raise ImageProviderError("no_picture", "the picture is outside the job folder")
+            return store_picture(produced, images_dir, max_edge=self.max_edge)
+        finally:
+            try:
+                remove_job_dir(job_dir, self.work_root)
+            except (OSError, ValueError) as exc:
+                log.warning("could not remove job folder %s: %s", job_dir, exc)
+
+    async def _run(self, job: _Job) -> None:
+        image_id: str | None = None
+        reason: str | None = None
+        try:
+            async with self._slots():
+                if self._stopping or job.cancel.is_set():
+                    reason = REASON_SHUTDOWN
+                else:
+                    image_id = await asyncio.to_thread(self._work, job)
+        except asyncio.CancelledError:
+            job.cancel.set()  # the worker thread kills its tool and stops
+            self._jobs.pop((*job.key, job.job_id), None)
+            raise
+        except ImageProviderError as exc:
+            reason = exc.reason
+            log.warning("picture %s failed (%s): %s", job.job_id, exc.reason, exc)
+        except BadPictureError as exc:
+            reason = REASON_BAD_PICTURE
+            log.warning("picture %s refused (%s): %s", job.job_id, exc.reason, exc)
+        except Exception:
+            reason = REASON_ERROR
+            log.exception("picture %s failed unexpectedly", job.job_id)
+        try:
+            await self._finish(job, image_id, reason or REASON_ERROR)
+        except Exception:
+            log.exception("could not record the result of picture %s", job.job_id)
+        finally:
+            self._jobs.pop((*job.key, job.job_id), None)
+
+    async def _finish(self, job: _Job, image_id: str | None, reason: str) -> None:
+        recorded: dict[str, Any] = {}
+
+        def decide(state: GameState) -> Sequence[tuple[str, object]]:
+            if job.job_id not in state.open_jobs:
+                return []  # closed meanwhile; nothing to record
+            if image_id is not None:
+                if image_id in state.rejected_images:
+                    # Its file is (or is about to be) deleted by that reject: never offer it.
+                    recorded["reason"] = REASON_REJECTED
+                    return [("image_failed", {"job_id": job.job_id, "reason": REASON_REJECTED})]
+                taken = (
+                    image_id in _pending_ids(state)
+                    or image_id in state.approved_images
+                    or image_id == state.main_image_id
+                )
+                if not taken:
+                    recorded["ready"] = True
+                    return [("image_ready", {"job_id": job.job_id, "image_id": image_id})]
+                recorded["reason"] = REASON_DUPLICATE
+                return [("image_failed", {"job_id": job.job_id, "reason": REASON_DUPLICATE})]
+            recorded["reason"] = reason
+            return [("image_failed", {"job_id": job.job_id, "reason": reason})]
+
+        try:
+            await self.engine.transact(job.campaign_id, job.session_id, decide)
+        except AppError as exc:
+            # The session ended (or the job was closed) meanwhile: keep no unrecorded file.
+            log.info("picture %s not recorded: %s", job.job_id, exc.message)
+            if image_id is not None and not recorded.get("ready"):
+                await self._delete_if_unreferenced(job.key, image_id)
+            return
+        if image_id is not None and recorded.get("reason") == REASON_REJECTED:
+            # A rejected id can never be pending again, so a file this job (re)wrote under it
+            # is nobody's and goes now.
+            await self._delete_if_unreferenced(job.key, image_id)
+        await self.publish_pending(job.campaign_id, job.session_id)
+        failed = recorded.get("reason")
+        if isinstance(failed, str):
+            self.engine.publish(
+                job.campaign_id,
+                job.session_id,
+                Topic.notices,
+                dict(notice_payload("warn", "image", failure_notice_text(failed))),
+            )
+
+    async def _delete_if_unreferenced(self, key: SessionKey, image_id: str) -> None:
+        try:
+            state = (await self.engine.load(*key)).state
+        except AppError:
+            return
+        if image_id in _pending_ids(state) or image_id in state.approved_images:
+            return
+        if image_id == state.main_image_id:
+            return
+        with contextlib.suppress(OSError, ValueError):
+            await asyncio.to_thread(delete_picture, self.engine.paths.images_dir(*key), image_id)
+
+    async def publish_pending(self, campaign_id: str, session_id: str) -> None:
+        """Publish ``images.pending`` ``{pending: [{image_id, purpose, seat}]}`` for a session."""
+        handle = await self.engine.load(campaign_id, session_id)
+        pending = copy.deepcopy(handle.state.pending_images)
+        self.engine.publish(campaign_id, session_id, Topic.images_pending, {"pending": pending})
+
+    # -- lifecycle ---------------------------------------------------------------------------------
+
+    async def wait_idle(self) -> None:
+        """Wait until every job (running or waiting) has finished and recorded its result."""
+        while self._jobs:
+            tasks = [job.task for job in list(self._jobs.values()) if job.task is not None]
+            if not tasks:
+                return
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def shutdown(self) -> None:
+        """Stop every job: kill running tools, end waiting jobs, wait (bounded) for them."""
+        self._stopping = True
+        jobs = list(self._jobs.values())
+        for job in jobs:
+            job.cancel.set()
+        tasks = [job.task for job in jobs if job.task is not None]
+        if not tasks:
+            return
+        _done, still_running = await asyncio.wait(tasks, timeout=self.shutdown_grace_s)
+        for task in still_running:
+            task.cancel()
+        if still_running:
+            log.warning("%d picture job(s) did not stop in time", len(still_running))
+            await asyncio.wait(still_running, timeout=1.0)
+
+
+__all__ = [
+    "JOB_MARKER_NAME",
+    "JOB_RUN_DIRNAME",
+    "PURPOSE_SCENE",
+    "REASON_BAD_PICTURE",
+    "REASON_DUPLICATE",
+    "REASON_ERROR",
+    "REASON_REJECTED",
+    "REASON_SHUTDOWN",
+    "ImageJobQueue",
+    "failure_notice_text",
+    "is_job_dir",
+    "job_id_for",
+    "job_run_dir",
+    "make_job_dir",
+    "remove_job_dir",
+    "startup_cleanup",
+]

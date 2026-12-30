@@ -1,0 +1,314 @@
+// The Play page's pictures and the parent's notices, driven like a user: the real ParentApp with
+// its real request wrapper and WebSocket client; fetch is a fake server, WebSocket a fake socket,
+// and URL.createObjectURL / revokeObjectURL are recorders.
+
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { TOKEN_HEADER, TOKEN_STORAGE_KEY } from "../../shared/api";
+import { installFakeWebSocket } from "../../shared/fakeSocket.testutil";
+import type { FakeSocket } from "../../shared/fakeSocket.testutil";
+import {
+  apiError,
+  callsTo,
+  fakeObjectUrls,
+  fakeServer,
+  json,
+  picture,
+} from "../../shared/fakeServer.testutil";
+import type { FakeObjectUrls, Route } from "../../shared/fakeServer.testutil";
+import type { ParentView, PendingImage } from "../../shared/types";
+import ParentApp from "../App";
+import { addNotice, MAX_NOTICES, parseNotice } from "./Notices";
+
+const TOKEN = "T".repeat(43);
+const IMG_A = "img-aaaaaaaaaaaa.jpg";
+const IMG_B = "img-bbbbbbbbbbbb.jpg";
+const FILES = "/api/files/adventure-1/session-001";
+
+function view(
+  pending: PendingImage[] = [],
+  mainImageId: string | null = null,
+  openJobs: string[] = [],
+): ParentView {
+  return {
+    campaign: { id: "adventure-1", name: "Adventure 1" },
+    session: {
+      id: "session-001",
+      name: "Session 1",
+      options: { whisper: false, players: 1, view_mode: "per-child", picture_interval_s: 60 },
+    },
+    state: {
+      status: "playing",
+      version: 9,
+      players: [
+        { seat: "p1", label: "Child A", character_id: "zip", name: "Zip", avatar_image_id: null },
+      ],
+      scene: { title: "Moss Meadow", detail: "" },
+      activity: { title: "", detail: "" },
+      npcs: [],
+      enemies: [],
+      main_image_id: mainImageId,
+      pending_images: pending,
+      action_set: null,
+      open_jobs: openJobs,
+    },
+    suggestions: [],
+    story_so_far: "",
+    saved_characters: [],
+    paired_seats: [],
+  };
+}
+
+function scene(imageId: string): PendingImage {
+  return { image_id: imageId, purpose: "scene", seat: null };
+}
+
+let sockets: FakeSocket[];
+let urls: FakeObjectUrls;
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.sessionStorage.setItem(TOKEN_STORAGE_KEY, TOKEN);
+  sockets = installFakeWebSocket(vi.stubGlobal);
+  urls = fakeObjectUrls();
+});
+
+afterEach(() => {
+  cleanup();
+  urls.restore();
+  vi.unstubAllGlobals();
+});
+
+function routes(extra: Record<string, Route>): Record<string, Route> {
+  return { "GET /api/auth/status": () => json(200, { pin_set: true }), ...extra };
+}
+
+function ready(): void {
+  act(() => {
+    sockets[0]!.triggerOpen();
+    sockets[0]!.triggerMessage({ type: "ready" });
+  });
+}
+
+function envelope(topic: string, payload: Record<string, unknown>): void {
+  act(() => {
+    sockets[0]!.triggerMessage({ topic, ts: "2026-12-29T18:00:00Z", payload, schema_version: 1 });
+  });
+}
+
+describe("Pictures on the Play page", () => {
+  it("asks for a picture with Picture now and shows that it is being made", async () => {
+    let current = view();
+    const calls = fakeServer(
+      routes({
+        "GET /api/sessions/current": () => json(200, current),
+        "POST /api/sessions/session-001/images/request": () => {
+          current = view([], null, ["job-10"]);
+          return json(202, { job_id: "job-10", version: 10 });
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    expect((await screen.findByTestId("no-pending-pictures")).textContent).toContain("No pictures");
+    await user.click(screen.getByTestId("picture-now"));
+    expect((await screen.findByTestId("pictures-in-progress")).textContent).toBe(
+      "Making 1 picture...",
+    );
+    const posted = callsTo(calls, "POST", "/api/sessions/session-001/images/request");
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.headers.get(TOKEN_HEADER)).toBe(TOKEN);
+  });
+
+  it("explains a full queue", async () => {
+    fakeServer(
+      routes({
+        "GET /api/sessions/current": () => json(200, view([], null, ["job-1", "job-2"])),
+        "POST /api/sessions/session-001/images/request": () => apiError(409, "image_queue_full"),
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    await user.click(await screen.findByTestId("picture-now"));
+    expect((await screen.findByTestId("picture-request-error")).textContent).toContain(
+      "already being made",
+    );
+  });
+
+  it("shows a pending picture from an object URL fetched with the token, never a plain address", async () => {
+    const calls = fakeServer(
+      routes({
+        "GET /api/sessions/current": () => json(200, view([scene(IMG_A)])),
+        [`GET ${FILES}/${IMG_A}`]: () => picture(),
+      }),
+    );
+    render(<ParentApp />);
+    const img = (await screen.findByTestId(`pending-picture-${IMG_A}`)) as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe("blob:fake-1");
+    expect(img.getAttribute("src")).not.toContain("/api/");
+    const fetched = callsTo(calls, "GET", `${FILES}/${IMG_A}`);
+    expect(fetched).toHaveLength(1);
+    expect(fetched[0]!.headers.get(TOKEN_HEADER)).toBe(TOKEN);
+    expect(fetched[0]!.url).not.toContain(TOKEN);
+    // No image anywhere on the page points at the API directly.
+    for (const el of Array.from(document.querySelectorAll("img"))) {
+      expect(el.getAttribute("src")!.startsWith("blob:")).toBe(true);
+    }
+  });
+
+  it("approves a picture, then shows it as the children's picture and releases the old URL", async () => {
+    let current = view([scene(IMG_A)]);
+    const calls = fakeServer(
+      routes({
+        "GET /api/sessions/current": () => json(200, current),
+        [`GET ${FILES}/${IMG_A}`]: () => picture(),
+        [`POST /api/sessions/session-001/images/${IMG_A}/approve`]: () => {
+          current = view([], IMG_A);
+          return json(200, { version: 11 });
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    await screen.findByTestId(`pending-picture-${IMG_A}`);
+    await user.click(screen.getByTestId(`approve-${IMG_A}`));
+    const shown = (await screen.findByTestId("parent-main-picture")) as HTMLImageElement;
+    expect(shown.getAttribute("src")).toBe("blob:fake-2");
+    expect(screen.queryByTestId(`pending-${IMG_A}`)).toBeNull();
+    expect(callsTo(calls, "POST", `/api/sessions/session-001/images/${IMG_A}/approve`)).toHaveLength(1);
+    // The pending card's object URL was released when the card went away.
+    expect(urls.revoked).toContain("blob:fake-1");
+    expect(urls.live()).toEqual(["blob:fake-2"]);
+  });
+
+  it("rejects a picture and releases its object URL", async () => {
+    let current = view([scene(IMG_A), scene(IMG_B)]);
+    const calls = fakeServer(
+      routes({
+        "GET /api/sessions/current": () => json(200, current),
+        [`GET ${FILES}/${IMG_A}`]: () => picture("A"),
+        [`GET ${FILES}/${IMG_B}`]: () => picture("B"),
+        [`POST /api/sessions/session-001/images/${IMG_B}/reject`]: () => {
+          current = view([scene(IMG_A)]);
+          return json(200, { version: 12 });
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    await screen.findByTestId(`pending-picture-${IMG_A}`);
+    const imgB = (await screen.findByTestId(`pending-picture-${IMG_B}`)) as HTMLImageElement;
+    const urlB = imgB.getAttribute("src")!;
+    await user.click(screen.getByTestId(`reject-${IMG_B}`));
+    await waitFor(() => expect(screen.queryByTestId(`pending-${IMG_B}`)).toBeNull());
+    expect(callsTo(calls, "POST", `/api/sessions/session-001/images/${IMG_B}/reject`)).toHaveLength(1);
+    expect(urls.revoked).toEqual([urlB]);
+    expect(screen.getByTestId(`pending-picture-${IMG_A}`)).toBeTruthy();
+  });
+
+  it("re-reads the view when a decision was already made elsewhere", async () => {
+    let current = view([scene(IMG_A)]);
+    const calls = fakeServer(
+      routes({
+        "GET /api/sessions/current": () => json(200, current),
+        [`GET ${FILES}/${IMG_A}`]: () => picture(),
+        [`POST /api/sessions/session-001/images/${IMG_A}/approve`]: () => {
+          current = view();
+          return apiError(409, "image_not_pending");
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    await user.click(await screen.findByTestId(`approve-${IMG_A}`));
+    await waitFor(() => expect(screen.queryByTestId(`pending-${IMG_A}`)).toBeNull());
+    expect(callsTo(calls, "GET", "/api/sessions/current").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("re-reads the view on an images.pending message", async () => {
+    let current = view();
+    const calls = fakeServer(
+      routes({
+        "GET /api/sessions/current": () => json(200, current),
+        [`GET ${FILES}/${IMG_A}`]: () => picture(),
+      }),
+    );
+    render(<ParentApp />);
+    await screen.findByTestId("no-pending-pictures");
+    ready();
+    const before = callsTo(calls, "GET", "/api/sessions/current").length;
+    current = view([scene(IMG_A)]);
+    envelope("images.pending", { pending: [scene(IMG_A)] });
+    await screen.findByTestId(`pending-picture-${IMG_A}`);
+    expect(callsTo(calls, "GET", "/api/sessions/current").length).toBeGreaterThan(before);
+  });
+
+  it("releases every object URL when the page goes away", async () => {
+    fakeServer(
+      routes({
+        "GET /api/sessions/current": () => json(200, view([scene(IMG_A)], IMG_B)),
+        [`GET ${FILES}/${IMG_A}`]: () => picture("A"),
+        [`GET ${FILES}/${IMG_B}`]: () => picture("B"),
+      }),
+    );
+    const { unmount } = render(<ParentApp />);
+    await screen.findByTestId(`pending-picture-${IMG_A}`);
+    await screen.findByTestId("parent-main-picture");
+    expect(urls.live()).toHaveLength(2);
+    unmount();
+    expect(urls.live()).toEqual([]);
+  });
+
+  it("says so when a picture cannot be loaded", async () => {
+    fakeServer(
+      routes({
+        "GET /api/sessions/current": () => json(200, view([scene(IMG_A)])),
+        [`GET ${FILES}/${IMG_A}`]: () => apiError(404, "image_not_found"),
+      }),
+    );
+    render(<ParentApp />);
+    await waitFor(() =>
+      expect(screen.getByTestId(`pending-picture-${IMG_A}-loading`).textContent).toContain(
+        "could not be loaded",
+      ),
+    );
+    expect(urls.created).toEqual([]);
+  });
+});
+
+describe("Notices", () => {
+  it("lists a picture-failure notice from the WebSocket and dismisses it", async () => {
+    fakeServer(routes({ "GET /api/sessions/current": () => json(200, view()) }));
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    await screen.findByTestId("pending-pictures");
+    ready();
+    envelope("notices", {
+      level: "warn",
+      source: "image",
+      message: "A picture could not be made (the picture tool took too long).",
+    });
+    const notice = await screen.findByTestId("notice");
+    expect(notice.textContent).toContain("took too long");
+    expect(notice.getAttribute("data-source")).toBe("image");
+    await user.click(screen.getByRole("button", { name: "Dismiss notice" }));
+    expect(screen.queryByTestId("notice")).toBeNull();
+  });
+
+  it("ignores a malformed notice and keeps only the newest few", () => {
+    expect(parseNotice({ level: "loud", source: "image", message: "x" })).toBeNull();
+    expect(parseNotice({ level: "warn", source: "image" })).toBeNull();
+    expect(parseNotice({ level: "info", source: "pairing", message: "ok" })).toEqual({
+      level: "info",
+      source: "pairing",
+      message: "ok",
+    });
+    let list: ReturnType<typeof addNotice> = [];
+    for (let id = 1; id <= MAX_NOTICES + 3; id++) {
+      list = addNotice(list, { id, level: "info", source: "image", message: `n${id}` });
+    }
+    expect(list.map((n) => n.id)).toEqual([4, 5, 6, 7, 8]);
+  });
+});

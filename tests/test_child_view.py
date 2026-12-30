@@ -439,7 +439,9 @@ def test_c7_a_child_token_is_refused_on_every_parent_route_including_the_new_one
     parent_routes = [
         (m, p)
         for m, p in _api_routes(app)
-        if (m, p) not in NO_TOKEN_ROUTES and not p.startswith("/api/child/")
+        if (m, p) not in NO_TOKEN_ROUTES
+        # The child routes, and the picture route that takes either token (test_files_gate.py).
+        and not p.startswith(("/api/child/", "/api/files/"))
     ]
     for new in (
         ("POST", "/api/sessions/{sid}/players"),

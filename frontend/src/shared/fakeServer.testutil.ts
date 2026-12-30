@@ -49,3 +49,45 @@ export function fakeServer(routes: Record<string, Route>): Call[] {
 export function callsTo(calls: Call[], method: string, url: string): Call[] {
   return calls.filter((c) => c.method === method && c.url === url);
 }
+
+// A picture from the gated /api/files route: image bytes with their content type.
+export function picture(bytes = "JPEG-BYTES", type = "image/jpeg"): Response {
+  return new Response(new TextEncoder().encode(bytes), {
+    status: 200,
+    headers: { "Content-Type": type, "Cache-Control": "no-store" },
+  });
+}
+
+export interface FakeObjectUrls {
+  created: string[];
+  revoked: string[];
+  // Object URLs made and not yet released.
+  live(): string[];
+  restore(): void;
+}
+
+// Replace URL.createObjectURL / revokeObjectURL (jsdom has neither) with recorders. Each created
+// URL is "blob:fake-<n>". Call restore() in afterEach.
+export function fakeObjectUrls(): FakeObjectUrls {
+  const created: string[] = [];
+  const revoked: string[] = [];
+  const target = URL as unknown as Record<string, unknown>;
+  const before = { create: target["createObjectURL"], revoke: target["revokeObjectURL"] };
+  target["createObjectURL"] = (_blob: Blob) => {
+    const url = `blob:fake-${created.length + 1}`;
+    created.push(url);
+    return url;
+  };
+  target["revokeObjectURL"] = (url: string) => {
+    revoked.push(url);
+  };
+  return {
+    created,
+    revoked,
+    live: () => created.filter((u) => !revoked.includes(u)),
+    restore: () => {
+      target["createObjectURL"] = before.create;
+      target["revokeObjectURL"] = before.revoke;
+    },
+  };
+}

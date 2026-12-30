@@ -186,6 +186,34 @@ class InvalidChoiceError(AppError):
     status = 422
 
 
+# --- pictures (Step 6) ---------------------------------------------------------------------------
+
+
+class ImageQueueFullError(AppError):
+    """Too many picture jobs are open (running or waiting) in the session."""
+
+    code = "image_queue_full"
+    status = 409
+
+
+class ImageNotPendingError(AppError):
+    """The picture is not waiting for approval (unknown, already approved or rejected)."""
+
+    code = "image_not_pending"
+    status = 409
+
+
+class NotApprovedError(AppError):
+    """A child token asked for a picture that is not its session's approved main picture."""
+
+    code = "not_approved"
+    status = 403
+
+
+class ImageNotFoundError(NotFoundError):
+    code = "image_not_found"
+
+
 class InvalidEventError(AppError):
     code = "invalid_event"
     status = 400

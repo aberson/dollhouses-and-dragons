@@ -24,7 +24,17 @@ def _isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     data_dir.mkdir()
     monkeypatch.setenv("DND_DATA_DIR", str(data_dir))
     monkeypatch.setenv("DND_DISABLE_AUDIO", "1")
+    monkeypatch.setenv("DND_IMAGE_PROVIDER", "fake")
     return data_dir
+
+
+@pytest.fixture(autouse=True)
+def _real_codex_is_never_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No automated test may reach the real picture tool: the Codex adapter's PATH lookup finds
+    nothing unless a test points it at a stand-in script."""
+    import dnd.ai.codex_cli as codex_cli
+
+    monkeypatch.setattr(codex_cli, "_which", lambda name: None)
 
 
 @pytest.fixture

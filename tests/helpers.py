@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from dnd.ai.providers import FakeImageProvider, ImageProvider
 from dnd.app import create_app
 from dnd.clock import AuthClock, Clock, utc_now, utc_now_iso
 from dnd.config import Settings
@@ -23,9 +24,20 @@ VALID_OPTIONS: dict[str, object] = {"whisper": False, "players": 2, "view_mode":
 
 
 def make_app(
-    settings: Settings, clock: Clock = utc_now_iso, auth_now: AuthClock = utc_now
+    settings: Settings,
+    clock: Clock = utc_now_iso,
+    auth_now: AuthClock = utc_now,
+    image_provider: ImageProvider | None = None,
 ) -> FastAPI:
-    return create_app(settings, clock=clock, bind_host=settings.host, auth_now=auth_now)
+    """The app as ``dnd.main`` builds it, with the fake picture provider unless one is given
+    (no test ever reaches the real picture tool)."""
+    return create_app(
+        settings,
+        clock=clock,
+        bind_host=settings.host,
+        auth_now=auth_now,
+        image_provider=image_provider if image_provider is not None else FakeImageProvider(),
+    )
 
 
 class FakeNow:

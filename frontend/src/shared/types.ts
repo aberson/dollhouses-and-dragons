@@ -153,6 +153,13 @@ export interface ParentActionSet {
   picks: Record<string, number>;
 }
 
+// A picture waiting for the parent's approval (src/dnd/game/state.py _image_ready).
+export interface PendingImage {
+  image_id: string;
+  purpose: "scene" | "avatar";
+  seat: string | null;
+}
+
 // The parts of the game state (section 3) the pages read so far.
 export interface GameState {
   status: SessionStatus;
@@ -162,7 +169,21 @@ export interface GameState {
   activity: TitleDetail;
   npcs: CastMember[];
   enemies: CastMember[];
+  main_image_id: string | null;
+  pending_images: PendingImage[];
   action_set: ParentActionSet | null;
+  open_jobs: string[];
+}
+
+// The `images.pending` payload (src/dnd/ai/image_jobs.py publish_pending).
+export interface ImagesPendingPayload {
+  pending: PendingImage[];
+}
+
+// POST /api/sessions/{sid}/images/request (src/dnd/api/images.py).
+export interface ImageRequestResponse {
+  job_id: string;
+  version: number;
 }
 
 // POST /api/sessions/{sid}/state (src/dnd/api/play.py StateBody).
