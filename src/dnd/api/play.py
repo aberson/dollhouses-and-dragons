@@ -34,7 +34,7 @@ from collections.abc import Sequence
 from types import MappingProxyType
 from typing import Annotated, Any, Final, Literal
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from dnd.api.auth_dep import Parent, require_parent
@@ -56,7 +56,7 @@ from dnd.core.text import clean_text
 from dnd.game.events import MAX_ACTION_CHOICES, MIN_ACTION_CHOICES
 from dnd.game.state import STATUS_PLAYING, GameState, action_set_id
 from dnd.game.views import find_player, seat_fits_view_mode
-from dnd.storage.paths import validate_action_set_id, validate_seat
+from dnd.storage.paths import validate_action_set_id, validate_seat, validate_suggestion_id
 
 MAX_TITLE_LENGTH: Final = 80
 MAX_CAST_NAME_LENGTH: Final = 60
@@ -278,6 +278,40 @@ async def post_resolve(
         cid, sid, lambda state: decide_resolve(state, wanted_id, outcome)
     )
     return {"version": events[-1].seq}
+
+
+class SteerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: Annotated[StrictStr, Field(max_length=MAX_DETAIL_LENGTH)]
+
+
+@router.post("/{sid}/steer")
+async def post_steer(
+    session_id: SessionId, body: SteerBody, engine: EngineDep, request: Request
+) -> dict[str, int]:
+    text = clean_text(body.text, "steering note")
+    key = await asyncio.to_thread(open_session_key, engine, session_id)
+    events = await engine.transact(*key, lambda _: [("steer_note", {"text": text})])
+    request.app.state.suggester.request(key)
+    return {"version": events[-1].seq}
+
+
+@router.post("/{sid}/suggest-now")
+async def post_suggest_now(
+    session_id: SessionId, engine: EngineDep, request: Request
+) -> dict[str, int]:
+    key = await asyncio.to_thread(open_session_key, engine, session_id)
+    request.app.state.suggester.request(key)
+    return {"version": (await engine.load(*key)).state.version}
+
+
+@router.post("/{sid}/suggestions/{card_id}/approve")
+async def approve_suggestion(
+    session_id: SessionId, card_id: str, engine: EngineDep, request: Request
+) -> dict[str, int]:
+    wanted = validate_suggestion_id(card_id)
+    key = await asyncio.to_thread(open_session_key, engine, session_id)
+    return {"version": await request.app.state.suggester.approve(key, wanted)}
 
 
 __all__ = [

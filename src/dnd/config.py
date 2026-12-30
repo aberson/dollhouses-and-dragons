@@ -48,6 +48,27 @@ SUGGESTION_TTL_S: Final = 120
 DEFAULT_PICTURE_INTERVAL_S: Final = 60
 MIN_PICTURE_INTERVAL_S: Final = 30
 MAX_PICTURE_INTERVAL_S: Final = 900
+SETTING_LIMITS: Final = {
+    "suggest_interval_s": {"min": 30, "max": 600, "default": SUGGEST_INTERVAL_DEFAULT_S},
+    "drip_interval_s": {"min": 5, "max": 120, "default": DRIP_INTERVAL_DEFAULT_S},
+    "suggestions_per_call": {"min": 1, "max": 6, "default": 4},
+    "picture_interval_s": {
+        "min": MIN_PICTURE_INTERVAL_S,
+        "max": MAX_PICTURE_INTERVAL_S,
+        "default": DEFAULT_PICTURE_INTERVAL_S,
+    },
+}
+TEXT_MODEL_CHOICES: Final = (
+    {"provider": "claude", "model": "haiku", "label": "Claude Haiku"},
+    {"provider": "claude", "model": "sonnet", "label": "Claude Sonnet"},
+    {"provider": "claude", "model": "opus", "label": "Claude Opus"},
+    {"provider": "codex", "model": "gpt-6-luna", "label": "Codex Luna"},
+    {"provider": "codex", "model": "gpt-6.2-astra", "label": "Codex Astra"},
+)
+TEXT_DEFAULTS: Final = {
+    "suggest": {"provider": "claude", "model": "haiku"},
+    "summary": {"provider": "claude", "model": "sonnet"},
+}
 MIN_PLAYERS: Final = 1
 MAX_PLAYERS: Final = 8
 MAX_NAME_LENGTH: Final = 100

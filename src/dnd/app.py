@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -14,9 +15,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from dnd.ai.claude_cli import ClaudeTextProvider
 from dnd.ai.codex_cli import CodexImageProvider
+from dnd.ai.codex_text import CodexTextProvider
 from dnd.ai.image_jobs import ImageJobQueue, startup_cleanup
-from dnd.ai.providers import FakeImageProvider, ImageProvider
+from dnd.ai.providers import FakeImageProvider, FakeTextProvider, ImageProvider, TextProvider
+from dnd.ai.suggester import Suggester
 from dnd.api import auth as auth_api
 from dnd.api import campaigns as campaigns_api
 from dnd.api import child as child_api
@@ -195,6 +199,7 @@ def create_app(
     bind_host: str | None = None,
     auth_now: AuthClock = utc_now,
     image_provider: ImageProvider | None = None,
+    text_providers: dict[str, TextProvider] | None = None,
 ) -> FastAPI:
     """Build the app. ``settings`` defaults to :func:`dnd.config.load_settings`.
 
@@ -209,6 +214,13 @@ def create_app(
     pubsub = PubSub()
     engine = Engine(paths, clock=clock, pubsub=pubsub)
     audio = AudioPipeline(engine)
+    if text_providers is None:
+        text_providers = (
+            {"claude": FakeTextProvider(), "codex": FakeTextProvider()}
+            if os.environ.get("DND_TEXT_PROVIDER") == "fake"
+            else {"claude": ClaudeTextProvider(), "codex": CodexTextProvider()}
+        )
+    providers = text_providers
     database = db_path(paths.data_dir)
     engine.add_session_ended_hook(lambda cid, sid: end_session_auth(database, cid, sid))
     work_root = settings.resolved_work_dir()
@@ -254,6 +266,9 @@ def create_app(
 
         engine.add_session_ended_hook(close_audio)
         await audio.refresh()
+        suggester = Suggester(engine, audio, providers)
+        app.state.suggester = suggester
+        suggestion_timer = asyncio.create_task(suggester.run())
         timer = asyncio.create_task(image_jobs.run_timer())
         try:
             yield
@@ -262,6 +277,10 @@ def create_app(
             timer.cancel()
             with suppress(asyncio.CancelledError):
                 await timer
+            suggestion_timer.cancel()
+            with suppress(asyncio.CancelledError):
+                await suggestion_timer
+            await suggester.shutdown()
             await audio.close()
             engine.remove_session_ended_hook(close_audio)
             await image_jobs.shutdown()

@@ -25,6 +25,7 @@ def _isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("DND_DATA_DIR", str(data_dir))
     monkeypatch.setenv("DND_DISABLE_AUDIO", "1")
     monkeypatch.setenv("DND_IMAGE_PROVIDER", "fake")
+    monkeypatch.setenv("DND_TEXT_PROVIDER", "fake")
     return data_dir
 
 

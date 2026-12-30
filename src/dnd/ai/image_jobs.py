@@ -82,6 +82,7 @@ from dnd.core.errors import AppError, ImageNotPendingError, ImageQueueFullError
 from dnd.game.engine import Engine
 from dnd.game.events import Event
 from dnd.game.state import GameState
+from dnd.settings import settings_values
 from dnd.storage.images import (
     BadPictureError,
     delete_picture,
@@ -90,7 +91,6 @@ from dnd.storage.images import (
     sweep_staging,
 )
 from dnd.storage.paths import DataPaths, validate_job_id
-from dnd.storage.picture_settings import picture_values
 from dnd.storage.sessions import read_session
 from dnd.ws.topics import Topic, notice_payload
 
@@ -469,7 +469,7 @@ class ImageJobQueue:
         if self._timer_key != key:
             self._timer_key, self._last_tick = key, now
             return
-        values, options = await asyncio.to_thread(picture_values, self.engine.paths, key)
+        values, options = await asyncio.to_thread(settings_values, self.engine.paths, key)
         if values["pictures_paused"] or now - self._last_tick < values["picture_interval_s"]:
             return
         self._last_tick = now

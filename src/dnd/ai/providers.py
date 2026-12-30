@@ -6,7 +6,7 @@ must stop soon after ``cancel`` is set. Every failure is an :class:`ImageProvide
 short stable ``reason`` (it becomes the ``image_failed`` event's ``reason``). The Codex adapter is
 ``ai/codex_cli.py``; :class:`FakeImageProvider` is the one every automated test uses.
 
-The ``TextProvider`` interface arrives with the suggester (Step 9).
+Text providers return a reply from the selected model; tests use a scripted fake.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 
 from PIL import Image
 
@@ -126,6 +126,26 @@ __all__ = [
     "REASON_TOOL_FAILED",
     "REASON_TOOL_MISSING",
     "FakeImageProvider",
+    "FakeTextProvider",
     "ImageProvider",
     "ImageProviderError",
+    "TextProvider",
 ]
+
+
+class TextProvider(Protocol):
+    def generate(
+        self, prompt: str, model: str, cancel: threading.Event, schema: dict[str, Any] | None = None
+    ) -> str: ...
+
+
+@dataclass
+class FakeTextProvider:
+    reply: str = '{"suggestions":[]}'
+    calls: list[tuple[str, str]] = field(default_factory=list)
+
+    def generate(
+        self, prompt: str, model: str, cancel: threading.Event, schema: dict[str, Any] | None = None
+    ) -> str:
+        self.calls.append((prompt, model))
+        return self.reply

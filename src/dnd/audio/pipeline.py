@@ -19,7 +19,7 @@ from dnd.audio.devices import device_index_from_env
 from dnd.audio.stt import Transcript, WhisperTranscriber
 from dnd.audio.vad import SileroVadPredictor, VadGate
 from dnd.game.engine import Engine
-from dnd.storage.picture_settings import picture_values
+from dnd.settings import settings_values
 from dnd.ws.topics import Topic
 
 log = logging.getLogger(__name__)
@@ -68,7 +68,7 @@ class AudioPipeline:
     async def refresh(self) -> None:
         async with self._lock:
             key = await asyncio.to_thread(self.engine.current_session_snapshot)
-            values, options = await asyncio.to_thread(picture_values, self.engine.paths, key)
+            values, options = await asyncio.to_thread(settings_values, self.engine.paths, key)
             pause_changed = self.paused != values["mic_paused"]
             self.paused = values["mic_paused"]
             if key != self.key:

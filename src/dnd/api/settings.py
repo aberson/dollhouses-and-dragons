@@ -1,4 +1,4 @@
-"""Parent controls for the scene picture timer."""
+"""Parent-only pacing, microphone and text-model settings."""
 
 from __future__ import annotations
 
@@ -10,15 +10,26 @@ from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
 
 from dnd.api.auth_dep import require_parent
 from dnd.api.deps import EngineDep
-from dnd.config import DEFAULT_PICTURE_INTERVAL_S, MAX_PICTURE_INTERVAL_S, MIN_PICTURE_INTERVAL_S
+from dnd.config import SETTING_LIMITS, TEXT_DEFAULTS, TEXT_MODEL_CHOICES
 from dnd.core.errors import AppError
-from dnd.storage.picture_settings import picture_values
+from dnd.settings import settings_values
 
 router = APIRouter(prefix="/api/settings", dependencies=[Depends(require_parent)])
 
 
-class PictureSettings(BaseModel):
+class ModelSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    provider: str
+    model: str
+
+
+class ParentSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    suggest_interval_s: StrictInt | None = None
+    drip_interval_s: StrictInt | None = None
+    suggestions_per_call: StrictInt | None = None
+    suggestions_paused: StrictBool | None = None
+    text_models: dict[str, ModelSelection] | None = None
     picture_interval_s: StrictInt | None = None
     mic_paused: StrictBool | None = None
     pictures_paused: StrictBool | None = None
@@ -26,29 +37,31 @@ class PictureSettings(BaseModel):
 
 @router.get("")
 def get_settings(engine: EngineDep) -> dict[str, Any]:
-    values, _ = picture_values(engine.paths, engine.current_session_snapshot())
-    limits = {
-        "min": MIN_PICTURE_INTERVAL_S,
-        "max": MAX_PICTURE_INTERVAL_S,
-        "default": DEFAULT_PICTURE_INTERVAL_S,
-    }
-    return {"values": values, "limits": {"picture_interval_s": limits}, "text_model_choices": []}
+    values, _ = settings_values(engine.paths, engine.current_session_snapshot())
+    return {"values": values, "limits": SETTING_LIMITS, "text_model_choices": TEXT_MODEL_CHOICES}
 
 
 @router.put("")
-async def put_settings(
-    engine: EngineDep, body: PictureSettings, request: Request
-) -> dict[str, Any]:
+async def put_settings(engine: EngineDep, body: ParentSettings, request: Request) -> dict[str, Any]:
     interval = body.picture_interval_s
-    if interval is not None and not MIN_PICTURE_INTERVAL_S <= interval <= MAX_PICTURE_INTERVAL_S:
-        raise AppError("Picture interval is outside its limits", code="out_of_range", status=422)
+    changes = body.model_dump(exclude_none=True)
+    for name, limits in SETTING_LIMITS.items():
+        if name in changes and not limits["min"] <= changes[name] <= limits["max"]:
+            raise AppError(f"{name} is outside its limits", code="out_of_range", status=422)
+    for task, choice in (body.text_models or {}).items():
+        if task not in TEXT_DEFAULTS or not any(
+            (choice.provider, choice.model) == (item["provider"], item["model"])
+            for item in TEXT_MODEL_CHOICES
+        ):
+            raise AppError("Unknown task or model selection", code="invalid_model", status=422)
     # Each new session starts from its own interval option.
     session = await asyncio.to_thread(engine.current_session_snapshot)
     if interval is not None and session is None:
         raise AppError("Open a session to set its interval", code="no_open_session", status=409)
-    values, _ = await asyncio.to_thread(
-        picture_values, engine.paths, session, body.model_dump(exclude_none=True)
-    )
+    suggester = request.app.state.suggester
+    async with suggester.lock:
+        values, _ = await asyncio.to_thread(settings_values, engine.paths, session, changes)
+        suggester.settings_changed(values["suggestions_paused"])
     if body.mic_paused is not None:
         await request.app.state.audio.refresh()
     return {"values": values}

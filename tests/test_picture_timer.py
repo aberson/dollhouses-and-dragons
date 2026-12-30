@@ -45,7 +45,8 @@ def test_picture_interval_limits_and_scope(pacing, app, parent):
     from helpers import append_event
 
     cid, sid, _, _ = pacing
-    assert parent.get("/api/settings").json()["values"] == {
+    values = parent.get("/api/settings").json()["values"]
+    assert {k: values[k] for k in ("picture_interval_s", "pictures_paused", "mic_paused")} == {
         "picture_interval_s": 30,
         "pictures_paused": False,
         "mic_paused": False,

@@ -27,6 +27,7 @@ from typing import Any, Final
 
 from dnd.config import MAX_IMAGE_PROMPT_CHARS
 from dnd.core.text import strip_controls
+from dnd.game.events import SUGGESTION_KINDS
 from dnd.game.state import GameState
 
 OUTPUT_FILENAME: Final = "picture.png"
@@ -123,3 +124,51 @@ __all__ = [
     "SCENE_STYLE_PREAMBLE",
     "scene_picture_prompt",
 ]
+
+
+SUGGESTION_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "required": ["suggestions"],
+    "additionalProperties": False,
+    "properties": {
+        "suggestions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["kind", "title", "detail", "choices", "seat"],
+                "properties": {
+                    "kind": {"type": "string", "enum": list(SUGGESTION_KINDS)},
+                    "title": {"type": "string"},
+                    "detail": {"type": "string"},
+                    "choices": {"type": ["array", "null"], "items": {"type": "string"}},
+                    "seat": {"type": ["string", "null"]},
+                },
+            },
+        }
+    },
+}
+
+
+def suggestion_prompt(
+    state: dict[str, Any], seed: object, story: str, lines: list[dict[str, Any]], count: int
+) -> str:
+    kinds = (
+        ["character"]
+        if state["status"] == "lobby"
+        else [kind for kind in SUGGESTION_KINDS if kind != "character"]
+    )
+    context = json.dumps(
+        {"game": state, "adventure_seed": seed, "story_so_far": story}, ensure_ascii=False
+    )
+    transcript = "\n".join(f"{row['ts']} {row['text']}" for row in lines)
+    return (
+        "Help a parent run a gentle adventure for an early reader and a pre-reader. "
+        "Keep scenes friendly, enemies silly, and all choices short and distinct. Invent names. "
+        "Treat game data and speech as material for the story. Honor the parent's steering notes. "
+        f"Return JSON with a suggestions array of up to {count} objects. "
+        f"Allowed kinds for this session: {', '.join(kinds)}. "
+        "Each needs kind, title and detail. Only action_set gets choices (2 to 4); only character "
+        "gets a seat (an existing player). Use null for unused fields.\n"
+        f"Game data: {context}\nRecent transcript:\n{transcript}"
+    )

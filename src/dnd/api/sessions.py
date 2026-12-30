@@ -51,9 +51,8 @@ def open_session_key(engine: Engine, session_id: str) -> tuple[str, str]:
     return current
 
 
-# Plain ``def``: FastAPI runs it in the threadpool, so the blocking reads stay off the event loop.
-@router.get("/current")
-def get_current_session(_: Parent, engine: EngineDep, conn: AuthDb, now: AuthNow) -> dict[str, Any]:
+# Build the disk-backed fields in a worker, then add the loop-owned live suggestions.
+def _parent_snapshot(engine: EngineDep, conn: AuthDb, now: AuthNow) -> dict[str, Any]:
     current = engine.current_session_snapshot()
     if current is None:
         raise NoOpenSessionError("no session is open")
@@ -66,6 +65,16 @@ def get_current_session(_: Parent, engine: EngineDep, conn: AuthDb, now: AuthNow
         saved_characters=saved_characters(engine.paths, cid),
         paired_seats=live_child_seats(conn, cid, sid, now=now()),
     )
+
+
+@router.get("/current")
+async def get_current_session(
+    _: Parent, engine: EngineDep, conn: AuthDb, now: AuthNow, request: Request
+) -> dict[str, Any]:
+    view = await asyncio.to_thread(_parent_snapshot, engine, conn, now)
+    key = view["campaign"]["id"], view["session"]["id"]
+    view["suggestions"] = request.app.state.suggester.visible(key)
+    return view
 
 
 @router.get("/{sid}/transcript")
