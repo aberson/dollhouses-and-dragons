@@ -1009,7 +1009,7 @@ def test_c21_the_tick_rechecks_the_child_session_like_http(
     with authed(parent, child, ["session.state"]) as ws:
         assert parent.portal is not None
         parent.portal.call(lambda: setattr(hub, "revoke_session", lambda key: 0))
-        parent.portal.call(engine._session_ended_hooks.clear)
+        parent.portal.call(lambda: setattr(engine, "revoke_session_tokens", None))
         event = append_event(parent, *session, "session_ended")
         # With the hub's cut-off bypassed the last signal still arrives; then the tick closes it.
         assert ws.receive_json()["payload"] == {"version": event.seq}

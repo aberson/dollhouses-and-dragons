@@ -143,7 +143,10 @@ def _avatar_approved(state: GameState, event: Event) -> None:
     player = _find_player(state, _text(event.data, "seat"))
     if player is None:
         return
-    player["avatar_image_id"] = _opt_text(event.data, "image_id")
+    image = _opt_text(event.data, "image_id")
+    player["avatar_image_id"] = image
+    if image and image not in state.approved_images:
+        state.approved_images.append(image)
 
 
 def _scene_set(state: GameState, event: Event) -> None:

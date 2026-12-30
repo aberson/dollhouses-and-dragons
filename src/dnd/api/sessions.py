@@ -8,6 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
 
+from dnd.ai.summarizer import prepare_end
 from dnd.api.auth_dep import AuthDb, AuthNow, Parent, require_parent
 from dnd.api.campaigns import saved_characters
 from dnd.api.deps import EngineDep
@@ -21,7 +22,8 @@ from dnd.core.errors import (
 from dnd.game.engine import Engine
 from dnd.game.state import STATUS_LOBBY, GameState
 from dnd.game.views import build_parent_view
-from dnd.storage.paths import validate_session_id
+from dnd.storage.campaigns import list_campaign_ids
+from dnd.storage.paths import validate_campaign_id, validate_session_id
 
 # The router-level dependency runs before any other dependency (including id validation), so a
 # request without a parent token learns nothing about the route's inputs.
@@ -104,3 +106,40 @@ async def post_start(session_id: SessionId, _: Parent, engine: EngineDep) -> dic
     cid, sid = await asyncio.to_thread(open_session_key, engine, session_id)
     events = await engine.transact(cid, sid, decide_start)
     return {"version": events[-1].seq}
+
+
+def _end_key(engine: Engine, sid: str, campaign_id: str | None) -> tuple[str, str]:
+    if campaign_id is not None:
+        return validate_campaign_id(campaign_id), sid
+    current = engine.current_session_snapshot()
+    if current and current[1] == sid:
+        return current
+    matches = [
+        cid
+        for cid in list_campaign_ids(engine.paths)
+        if engine.paths.session_file(cid, sid).is_file()
+    ]
+    if len(matches) == 1:
+        return matches[0], sid
+    raise SessionNotOpenError("select the campaign of the session to end")
+
+
+@router.post("/{sid}/end")
+async def post_end(
+    session_id: SessionId,
+    _: Parent,
+    engine: EngineDep,
+    request: Request,
+    campaign_id: str | None = None,
+) -> dict[str, int]:
+    """End once. A campaign id keeps a retry bound to the same campaign across new games."""
+    cid, sid = await asyncio.to_thread(_end_key, engine, session_id, campaign_id)
+    providers = request.app.state.suggester.providers
+    events = await engine.transact(
+        cid,
+        sid,
+        lambda state: [("session_ended", {})],
+        prepare_end=lambda state: prepare_end(engine.paths, cid, sid, state, providers),
+    )
+    version = events[-1].seq if events else (await engine.load(cid, sid)).last_seq
+    return {"version": version}

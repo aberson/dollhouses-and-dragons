@@ -307,15 +307,16 @@ def post_pairing_code(
     Issuing reopens pairing after a cancellation (:meth:`PairRateLimiter.issuing`); it resets
     the wrong-code count only when no other code is live.
     """
-    current = engine.current_session_snapshot()
-    if current is None:
-        raise NoOpenSessionError("no session is open; open one before pairing devices")
-    check_pairable(engine, current, body.seat)
-    with limiter.issuing() as issue_round:
-        issued = issue_code(
-            conn, campaign_id=current[0], session_id=current[1], seat=body.seat, now=now()
-        )
-        issue_round.other_live_codes = issued.other_live_codes
+    with engine.pairing_lock:
+        current = engine.current_session_snapshot()
+        if current is None:
+            raise NoOpenSessionError("no session is open; open one before pairing devices")
+        check_pairable(engine, current, body.seat)
+        with limiter.issuing() as issue_round:
+            issued = issue_code(
+                conn, campaign_id=current[0], session_id=current[1], seat=body.seat, now=now()
+            )
+            issue_round.other_live_codes = issued.other_live_codes
     _logger.info("pairing code issued for seat %s", body.seat)
     return {"code": issued.code, "expires_at": format_time(issued.expires_at)}
 
@@ -330,47 +331,48 @@ def post_pair(
     now: AuthNow,
 ) -> dict[str, str]:
     """Trade a live pairing code for a child token; wrong codes are rate limited with lockout."""
-    open_session = engine.current_session_snapshot
-    with limiter.attempt(client_key(peer_address(request))) as (peer, global_cap):
-        if limiter.codes_cancelled:
-            raise _codes_cancelled()
-        if global_cap.is_locked():
-            raise _pair_rate_limited(global_cap.seconds_until_unlock())
-        if peer.is_locked():
-            raise _pair_locked(peer.seconds_until_unlock())
-        redeemed = redeem_code(
+    with engine.pairing_lock:
+        open_session = engine.current_session_snapshot
+        with limiter.attempt(client_key(peer_address(request))) as (peer, global_cap):
+            if limiter.codes_cancelled:
+                raise _codes_cancelled()
+            if global_cap.is_locked():
+                raise _pair_rate_limited(global_cap.seconds_until_unlock())
+            if peer.is_locked():
+                raise _pair_locked(peer.seconds_until_unlock())
+            redeemed = redeem_code(
+                conn,
+                body.code,
+                now=now(),
+                session_is_open=lambda cid, sid: open_session() == (cid, sid),
+            )
+            if redeemed is None:
+                status = peer.record_failed_attempt()
+                global_status = global_cap.record_failed_attempt()
+                _logger.warning(
+                    "pairing failed (attempts=%d, attempts_remaining=%d, locked=%s, "
+                    "network_failures=%d)",
+                    status.attempts,
+                    status.attempts_remaining,
+                    status.locked,
+                    global_status.attempts,
+                )
+                if limiter.record_network_failure():
+                    _cancel_codes(request, conn)
+                if status.locked:
+                    raise _pair_locked(status.seconds_until_unlock)
+                raise PairCodeInvalidError(
+                    f"that code did not work; {status.attempts_remaining} attempts remaining"
+                )
+            peer.record_successful_attempt()
+        issued = issue_token(
             conn,
-            body.code,
+            TokenScope.child,
+            campaign_id=redeemed.campaign_id,
+            session_id=redeemed.session_id,
+            seat=redeemed.seat,
             now=now(),
-            session_is_open=lambda cid, sid: open_session() == (cid, sid),
         )
-        if redeemed is None:
-            status = peer.record_failed_attempt()
-            global_status = global_cap.record_failed_attempt()
-            _logger.warning(
-                "pairing failed (attempts=%d, attempts_remaining=%d, locked=%s, "
-                "network_failures=%d)",
-                status.attempts,
-                status.attempts_remaining,
-                status.locked,
-                global_status.attempts,
-            )
-            if limiter.record_network_failure():
-                _cancel_codes(request, conn)
-            if status.locked:
-                raise _pair_locked(status.seconds_until_unlock)
-            raise PairCodeInvalidError(
-                f"that code did not work; {status.attempts_remaining} attempts remaining"
-            )
-        peer.record_successful_attempt()
-    issued = issue_token(
-        conn,
-        TokenScope.child,
-        campaign_id=redeemed.campaign_id,
-        session_id=redeemed.session_id,
-        seat=redeemed.seat,
-        now=now(),
-    )
     _logger.info("device paired for seat %s", redeemed.seat)
     return {"token": issued.token, "seat": redeemed.seat}
 

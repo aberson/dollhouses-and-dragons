@@ -24,8 +24,8 @@ After each append the engine publishes a ``session.state`` signal ``{version}`` 
 ``seq``) for that session on the pub/sub hub, under the session lock so signals leave in ``seq``
 order. When the event is ``session_ended`` it first cuts off the WebSocket subscribers bound to
 that session (child devices), then, after the lock is released, runs the session-ended hooks
-(``app.py`` registers one that revokes the session's child tokens and pairing codes) in a worker
-thread. A failing hook is logged; the append has already succeeded.
+in a worker thread. Token and pairing-code revocation runs before the end event is appended.
+A revocation failure stops the append. Post-end notification failures are logged.
 
 :meth:`Engine.transact` is the writer's general form: a pure decision on the current state, made
 under the session lock, returns the events to append (or refuses), so a check such as "the next
@@ -68,7 +68,7 @@ from dnd.game.events import (
 )
 from dnd.game.state import STATUS_ENDED, GameState, apply, fold
 from dnd.storage.atomic import read_json, write_json_atomic
-from dnd.storage.campaigns import read_campaign
+from dnd.storage.campaigns import read_campaign, returning_avatar
 from dnd.storage.eventlog import (
     EventLogLoad,
     SkippedLine,
@@ -213,6 +213,9 @@ class Engine:
         self.paths = paths
         self.clock = clock
         self.pubsub = pubsub
+        # Pairing and the final revoke/append must not interleave.
+        self.pairing_lock = threading.Lock()
+        self.revoke_session_tokens: SessionEndedHook | None = None
         self._session_ended_hooks: list[SessionEndedHook] = []
         self._handles: dict[SessionKey, SessionHandle] = {}
         self._locks: dict[SessionKey, asyncio.Lock] = {}
@@ -398,6 +401,13 @@ class Engine:
 
     def _persist(self, key: SessionKey, event: Event, changes: dict[str, Any]) -> None:
         """Write the event line, then the ``session.json`` fields it changes (blocking I/O)."""
+        if event.type == "session_ended":
+            with self.pairing_lock:
+                if self.revoke_session_tokens is not None:
+                    self.revoke_session_tokens(*key)
+                append_event(self.paths.events_file(*key), event)
+                update_session_record(self.paths, *key, changes)
+            return
         append_event(self.paths.events_file(*key), event)
         if event.type == "avatar_approved":
             player = next(
@@ -502,14 +512,22 @@ class Engine:
         events = await self.transact(campaign_id, session_id, lambda _state: [(event_type, clean)])
         return events[0]
 
-    async def transact(self, campaign_id: str, session_id: str, decide: Decision) -> list[Event]:
+    async def transact(
+        self,
+        campaign_id: str,
+        session_id: str,
+        decide: Decision,
+        *,
+        prepare_end: Callable[[GameState], None] | None = None,
+    ) -> list[Event]:
         """Decide on the current state and append the decided events, all under the session lock.
 
         ``decide(state)`` is pure (no I/O, no awaiting): it returns the events to append, as
         ``(type, data)`` pairs in order, or raises an :class:`AppError` to refuse. Nothing is
         written when it refuses, and no other append can change the state between the decision
-        and the writes (so, for example, two players added at once get different seats). An
-        ended session is refused before ``decide`` runs. Each event is written, folded and
+        and the writes (so, for example, two players added at once get different seats). A
+        repeat End returns no events. Other writes to an ended session are refused.
+        End preparation runs under this same lock. Each event is written, folded and
         signalled in turn.
         """
         key = (validate_campaign_id(campaign_id), validate_session_id(session_id))
@@ -518,6 +536,8 @@ class Engine:
             if handle is None or handle.needs_reload:
                 handle = await _finish_in_thread(self._current_handle, key)
             if handle.state.status == STATUS_ENDED:
+                if prepare_end is not None:
+                    return []
                 raise SessionEndedError("the session has ended")
             planned = [
                 (event_type, validate_event_input(event_type, data))
@@ -525,9 +545,28 @@ class Engine:
             ]
             if not planned:
                 raise InvalidEventError("nothing to append")
-            events = [
-                await self._write_locked(handle, event_type, clean) for event_type, clean in planned
-            ]
+            if prepare_end is not None:
+                await _finish_in_thread(prepare_end, handle.state)
+            events = []
+            for event_type, clean in planned:
+                events.append(await self._write_locked(handle, event_type, clean))
+                if event_type == "character_set" and clean.get("character_id"):
+                    player = next(
+                        (p for p in handle.state.players if p["seat"] == clean.get("seat")), None
+                    )
+                    if player and not player["avatar_image_id"]:
+                        image = await _finish_in_thread(
+                            returning_avatar, self.paths, key, clean["character_id"]
+                        )
+                        if image:
+                            approval = {
+                                "character_id": clean["character_id"],
+                                "seat": clean["seat"],
+                                "image_id": image,
+                            }
+                            events.append(
+                                await self._write_locked(handle, "avatar_approved", approval)
+                            )
         if any(event.type == "session_ended" for event in events):
             await self._run_session_ended_hooks(key)
         return events

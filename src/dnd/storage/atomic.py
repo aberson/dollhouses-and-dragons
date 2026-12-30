@@ -34,11 +34,16 @@ def write_json_atomic(path: Path, payload: Any) -> None:
     renamed over ``path`` with :func:`os.replace` (atomic on the same volume).
     """
     text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=False) + "\n"
+    write_bytes_atomic(path, text.encode("utf-8"))
+
+
+def write_bytes_atomic(path: Path, data: bytes) -> None:
+    """Replace a file with fully written, synced bytes in its own directory."""
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     tmp = Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         _replace_with_retry(tmp, path)

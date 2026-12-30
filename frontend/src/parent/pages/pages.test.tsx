@@ -726,3 +726,41 @@ describe("Parent suggestion workflow", () => {
     expect(bodies(calls, "POST", base + "/suggest-now")).toEqual([{}]);
   });
 });
+
+it("ends play, shows the saved story and returns to setup for the next session", async () => {
+  const view = makeView({ whisper: false });
+  view.state.status = "playing";
+  let ended = false;
+  let attempts = 0;
+  const calls = fakeServer(signedInRoutes({
+    "GET /api/sessions/current": () => ended ? apiError(404, "no_open_session") : json(200, view),
+    "POST /api/sessions/session-001/end?campaign_id=adventure-1": () => {
+      if (++attempts === 1) return apiError(503, "end_failed");
+      ended = true;
+      return json(200, { version: 9 });
+    },
+    "GET /api/campaigns/adventure-1": () => json(200, { story_so_far: "The vimbrel woke." }),
+    "GET /api/campaigns": () => json(200, []),
+  }));
+  const fetch = globalThis.fetch;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+    const response = await fetch(...args);
+    if (ended && String(args[0]).includes("/end?")) await pending;
+    return response;
+  });
+  render(<ParentApp />);
+  await userEvent.click(await screen.findByRole("button", { name: "End session" }));
+  expect(await screen.findByText(/end_failed/)).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "End session" }));
+  const busy = screen.getByRole<HTMLButtonElement>("button", { name: "Ending session..." });
+  expect(busy.disabled).toBe(true);
+  await userEvent.click(busy);
+  await act(async () => release());
+  expect(await screen.findByRole("heading", { name: "Session ended" })).toBeTruthy();
+  expect(await screen.findByText("The vimbrel woke.")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Set up the next session" }));
+  expect(await screen.findByTestId("setup-page")).toBeTruthy();
+  expect(callsTo(calls, "POST", "/api/sessions/session-001/end?campaign_id=adventure-1")).toHaveLength(2);
+});

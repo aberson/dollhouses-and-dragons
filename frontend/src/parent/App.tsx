@@ -20,6 +20,7 @@ import type { NoticeItem } from "./components/Notices";
 import { PinLogin } from "./components/PinLogin";
 import { PinSetup } from "./components/PinSetup";
 import { ParentControls } from "./components/ParentControls";
+import { Ended } from "./pages/Ended";
 import { Lobby } from "./pages/Lobby";
 import { Play } from "./pages/Play";
 import { Setup } from "./pages/Setup";
@@ -62,6 +63,9 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   // undefined: loading; null: no session is open.
   const [view, setView] = useState<ParentView | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [ended, setEnded] = useState<{ campaignId: string; name: string } | null>(null);
+  const [ending, setEnding] = useState(false);
+  const [endError, setEndError] = useState("");
   const [reloads, setReloads] = useState(0);
   const reload = useCallback(() => setReloads((n) => n + 1), []);
   const [notices, setNotices] = useState<NoticeItem[]>([]);
@@ -80,6 +84,7 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
       .then((current) => {
         setError(null);
         setView(current);
+        setEnded(null);
       })
       .catch((err: unknown) => {
         if (isAbortError(err)) return;
@@ -136,6 +141,27 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
       ) : null}
     </>
   );
+  async function endSession(): Promise<void> {
+    if (!view || ending) return;
+    setEnding(true);
+    setEndError("");
+    try {
+      await api.post(`/api/sessions/${view.session.id}/end?campaign_id=${view.campaign.id}`, {});
+      setEnded({ campaignId: view.campaign.id, name: view.session.name });
+      setView(null);
+      reload();
+    } catch (err) {
+      setEndError(err instanceof Error ? err.message : "Could not end the session.");
+    } finally {
+      setEnding(false);
+    }
+  }
+
+  if (ended && !view) {
+    return <Ended api={api} campaignId={ended.campaignId} name={ended.name}
+      onContinue={() => setEnded(null)} />;
+  }
+
   switch (page) {
     case "loading":
       return <p>Loading the session...</p>;
@@ -164,6 +190,10 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
         <>
           {banner}
           <Play key={sessionKey} api={api} view={view!} onChanged={reload} />
+          <button type="button" disabled={ending} onClick={() => void endSession()}>
+            {ending ? "Ending session..." : "End session"}
+          </button>
+          {endError && <p role="alert">{endError}</p>}
         </>
       );
   }

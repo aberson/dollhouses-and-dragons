@@ -81,7 +81,7 @@ from dnd.config import (
 from dnd.core.errors import AppError, ImageNotPendingError, ImageQueueFullError
 from dnd.game.engine import Engine
 from dnd.game.events import Event
-from dnd.game.state import GameState
+from dnd.game.state import STATUS_ENDED, GameState
 from dnd.settings import settings_values
 from dnd.storage.images import (
     BadPictureError,
@@ -619,9 +619,9 @@ class ImageJobQueue:
             state = (await self.engine.load(*key)).state
         except AppError:
             return
-        if image_id in _pending_ids(state) or image_id in state.approved_images:
+        if state.status != STATUS_ENDED and image_id in _pending_ids(state):
             return
-        if image_id == state.main_image_id:
+        if image_id in state.approved_images or image_id == state.main_image_id:
             return
         with contextlib.suppress(OSError, ValueError):
             await asyncio.to_thread(delete_picture, self.engine.paths.images_dir(*key), image_id)

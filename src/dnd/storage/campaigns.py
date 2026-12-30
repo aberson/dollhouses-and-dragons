@@ -11,7 +11,9 @@ from slugify import slugify
 
 from dnd.config import MAX_NAME_LENGTH
 from dnd.core.errors import CampaignNotFoundError, InvalidNameError
-from dnd.storage.atomic import read_json, write_json_atomic
+from dnd.game.state import GameState
+from dnd.storage.atomic import read_json, write_bytes_atomic, write_json_atomic
+from dnd.storage.images import image_id_for, write_picture
 from dnd.storage.paths import (
     CAMPAIGN_FALLBACK_ID,
     CAMPAIGN_ID_RE,
@@ -197,3 +199,41 @@ def list_characters(paths: DataPaths, campaign_id: str) -> list[dict[str, Any]]:
 
 def avatar_url(campaign_id: str, character_id: str) -> str:
     return f"/api/files/{campaign_id}/characters/{character_id}"
+
+
+def save_story(paths: DataPaths, cid: str, summary: str) -> None:
+    campaign = read_campaign(paths, cid)
+    campaign["story_so_far"] = summary
+    write_campaign(paths, campaign)
+
+
+def save_characters(paths: DataPaths, cid: str, sid: str, state: GameState) -> None:
+    for player in state.players:
+        character = player["character_id"]
+        if not character:
+            continue
+        path = paths.character_file(cid, character)
+        record = read_json(path) if path.exists() else {}
+        record.update(character_id=character, name=player["name"])
+        image_id = player["avatar_image_id"]
+        if image_id and image_id in state.approved_images:
+            avatar = paths.character_avatar(cid, character)
+            write_bytes_atomic(avatar, paths.image_file(cid, sid, image_id).read_bytes())
+            record.update(avatar=avatar.name, approved_avatar_id=image_id)
+        write_json_atomic(path, record)
+
+
+def returning_avatar(paths: DataPaths, key: tuple[str, str], character: str) -> str | None:
+    """Copy only an avatar recorded at a completed character save into this session."""
+    record = paths.character_file(key[0], character)
+    if not record.is_file():
+        return None
+    saved = read_json(record)
+    image_id = saved.get("approved_avatar_id")
+    avatar = paths.character_avatar(key[0], character)
+    if not avatar.is_file():
+        return None
+    data = avatar.read_bytes()
+    if image_id_for(data) != image_id:
+        return None
+    return write_picture(paths.images_dir(*key), data)

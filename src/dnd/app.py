@@ -175,7 +175,7 @@ def prepare_database(bind_host: str | None, database: Path) -> None:
 
 
 def end_session_auth(database: Path, campaign_id: str, session_id: str) -> None:
-    """Session-ended hook: revoke the session's child tokens and drop its pairing codes."""
+    """Revoke child tokens and pairing codes before the end event can be appended."""
     conn = connect(database)
     try:
         tokens = revoke_session_tokens(conn, campaign_id, session_id)
@@ -222,7 +222,7 @@ def create_app(
         )
     providers = text_providers
     database = db_path(paths.data_dir)
-    engine.add_session_ended_hook(lambda cid, sid: end_session_auth(database, cid, sid))
+    engine.revoke_session_tokens = lambda cid, sid: end_session_auth(database, cid, sid)
     work_root = settings.resolved_work_dir()
     image_jobs = ImageJobQueue(
         engine, image_provider or default_image_provider(settings), work_root
