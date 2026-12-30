@@ -1,11 +1,14 @@
 """End runs in order, survives interruptions, and carries only approved game data forward."""
 
+import json
 import threading
 from pathlib import Path
 
 import pytest
 
 from dnd.ai import summarizer
+from dnd.ai.prompts import suggestion_prompt, summary_prompt
+from dnd.config import MAX_STORY_CHARS
 from dnd.game import engine as engine_module
 from dnd.storage.images import write_picture
 from helpers import VALID_OPTIONS, append_event, open_session, pair_child, read_events
@@ -130,6 +133,11 @@ def test_end_and_continue_campaign(client):
 
     client.portal.call(finish_batch)
     assert "Vimbrel woke the yondelfin." in ai.providers["claude"].calls[-1][0]
+    client.post("/api/sessions/session-002/end").raise_for_status()
+    state = app.state.engine.peek_state(cid, "session-002")
+    assert avatar in state.approved_images
+    assert paths.image_file(cid, "session-002", avatar).read_bytes() == b"approved portrait"
+    assert paths.character_avatar(cid, "vimbrel").read_bytes() == b"approved portrait"
 
 
 @pytest.mark.parametrize(
@@ -309,6 +317,17 @@ def test_picture_finishing_after_end_cannot_restore_a_never_approved_duplicate(c
 
 def test_retry_after_final_event_repairs_session_record_without_repeating_end(client, monkeypatch):
     cid, sid = open_session(client)
+    audio = client.app.state.audio
+    audio.key = (cid, sid)
+    revocations = []
+    hub = client.app.state.pubsub
+    revoke = hub.revoke_session
+
+    def record_revoke(key):
+        revocations.append(key)
+        return revoke(key)
+
+    monkeypatch.setattr(hub, "revoke_session", record_revoke)
     original = engine_module.update_session_record
 
     def interrupt(paths, campaign, session, changes):
@@ -327,4 +346,70 @@ def test_retry_after_final_event_repairs_session_record_without_repeating_end(cl
     assert read_events(client.app, cid, sid) == log
     campaign = client.get(f"/api/campaigns/{cid}").json()
     assert campaign["sessions"][0]["status"] == "ended"
+    assert audio.key is None
+    assert revocations == [(cid, sid)]
     assert len(client.app.state.suggester.providers["claude"].calls) == 1
+
+
+def test_story_and_prompt_limits(client):
+    assert MAX_STORY_CHARS == 4096
+    cid, sid = open_session(client)
+    oversized = "V\x00i\u202ambrel " + "q" * 9000
+    client.app.state.suggester.providers["claude"].reply = oversized
+    client.post(f"/api/sessions/{sid}/end").raise_for_status()
+    expected = "Vimbrel " + "q" * 4088
+    assert client.app.state.engine.paths.summary_file(cid, sid).read_text() == expected
+    assert client.get(f"/api/campaigns/{cid}").json()["story_so_far"] == expected
+    prompt = summary_prompt(oversized, oversized)
+    assert json.loads(prompt.splitlines()[-1]) == {"earlier_story": expected, "events": expected}
+    suggestion = suggestion_prompt({"status": "playing"}, None, oversized, [], 2)
+    data = suggestion.split("Game data: ")[1].splitlines()[0]
+    assert json.loads(data)["story_so_far"] == expected
+
+
+def test_repeated_fallback_keeps_recent_events_within_storage_and_prompt_limits(client):
+    cid, sid = open_session(client)
+    provider = client.app.state.suggester.providers["claude"]
+    provider.reply = ""
+    paths = client.app.state.engine.paths
+    for number in range(3):
+        if number:
+            sid = client.post(
+                f"/api/campaigns/{cid}/sessions", json={"name": "More", "options": VALID_OPTIONS}
+            ).json()["id"]
+        append_event(client, cid, sid, "scene_set", {"title": "w" * 9000})
+        marker = f"Yimvrel {number}"
+        append_event(client, cid, sid, "scene_set", {"title": marker})
+        client.post(f"/api/sessions/{sid}/end").raise_for_status()
+        memory = client.get(f"/api/campaigns/{cid}").json()["story_so_far"]
+        assert memory == paths.summary_file(cid, sid).read_text()
+        assert len(memory) <= 4096 and marker in memory
+        context = json.loads(provider.calls[-1][0].splitlines()[-1])
+        assert len(context["events"]) <= 4096 and marker in context["events"]
+        assert len(context["earlier_story"]) <= 4096
+
+
+def test_new_events_invalidate_interrupted_summary(client, monkeypatch):
+    cid, sid = open_session(client)
+    app = client.app
+    provider = app.state.suggester.providers["claude"]
+    provider.reply = "First draft."
+    summarizer.save_story(app.state.engine.paths, cid, "Earlier story.")
+    append_event(client, cid, sid, "scene_set", {"title": "Yimvin"})
+    url = f"/api/sessions/{sid}/end"
+
+    def interrupt(*args):
+        raise OSError("interrupted revocation")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app.state.engine, "revoke_session_tokens", interrupt)
+        with pytest.raises(OSError, match="interrupted revocation"):
+            client.post(url)
+    append_event(client, cid, sid, "scene_set", {"title": "At Ulvona"})
+    provider.reply = "They reached Ulvona."
+    client.post(url).raise_for_status()
+    assert len(provider.calls) == 2
+    context = json.loads(provider.calls[1][0].splitlines()[-1])
+    assert context["earlier_story"] == "Earlier story."
+    assert "At Ulvona" in context["events"]
+    assert client.get(f"/api/campaigns/{cid}").json()["story_so_far"] == "They reached Ulvona."

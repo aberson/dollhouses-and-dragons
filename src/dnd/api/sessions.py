@@ -141,5 +141,7 @@ async def post_end(
         lambda state: [("session_ended", {})],
         prepare_end=lambda state: prepare_end(engine.paths, cid, sid, state, providers),
     )
-    version = events[-1].seq if events else (await engine.load(cid, sid)).last_seq
-    return {"version": version}
+    if events:
+        return {"version": events[-1].seq}
+    await engine.recover_end_notifications((cid, sid))
+    return {"version": (await engine.load(cid, sid)).last_seq}

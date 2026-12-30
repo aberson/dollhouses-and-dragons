@@ -72,6 +72,7 @@ TEXT_DEFAULTS: Final = {
 MIN_PLAYERS: Final = 1
 MAX_PLAYERS: Final = 8
 MAX_NAME_LENGTH: Final = 100
+MAX_STORY_CHARS: Final = 4096
 
 # Pictures (plan sections 3, 4 and 8). Picture jobs run in the background, at most
 # ``IMAGE_JOB_CONCURRENCY`` at once; a request is refused (409 ``image_queue_full``) while

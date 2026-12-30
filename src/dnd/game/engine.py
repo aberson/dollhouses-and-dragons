@@ -468,6 +468,12 @@ class Engine:
             return
         self.pubsub.publish(build_envelope(topic, payload), session=(campaign_id, session_id))
 
+    async def recover_end_notifications(self, key: SessionKey) -> None:
+        """Finish live cleanup after recovery found a durable end event."""
+        if self.pubsub is not None:
+            self.pubsub.revoke_session(key)
+        await self._run_session_ended_hooks(key)
+
     async def _run_session_ended_hooks(self, key: SessionKey) -> None:
         for hook in list(self._session_ended_hooks):
             try:
