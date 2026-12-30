@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import unicodedata
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -20,8 +21,9 @@ from dnd.api.players import decide_add_player, seat_limit
 from dnd.config import MAX_PLAYERS, Settings
 from dnd.core.auth import DEFAULT_TOKEN_TTL, TOKEN_HEADER, TokenScope, hash_token, issue_token
 from dnd.core.auth import revoke_token as revoke
-from dnd.core.errors import PlayersFullError
+from dnd.core.errors import InvalidNameError, PlayersFullError
 from dnd.core.pairing import PairRateLimiter
+from dnd.core.text import BIDI_CONTROLS, BLANK_RENDERING, ZERO_WIDTH, clean_text, strip_controls
 from dnd.db import connect
 from dnd.game.state import GameState
 from dnd.storage.atomic import write_json_atomic
@@ -45,6 +47,17 @@ LOOPBACK = ("127.0.0.1", 50000)
 SERVER_ORIGIN = "http://127.0.0.1:8420"
 SERVER_HOST = "127.0.0.1:8420"
 PAIRING_CODES = "/api/auth/pairing-codes"
+# Expected values spelled out here, not imported, so a change to the module's value fails a test
+# (test_the_expected_constants_are_the_spelled_out_ones).
+SEAT_MAXIMUM = 8
+FALLBACK_CHARACTER_ID = "character"
+TOKEN_LIFETIME_SECONDS = 24 * 60 * 60
+
+
+def test_the_expected_constants_are_the_spelled_out_ones() -> None:
+    assert MAX_PLAYERS == SEAT_MAXIMUM
+    assert CHARACTER_FALLBACK_ID == FALLBACK_CHARACTER_ID
+    assert DEFAULT_TOKEN_TTL.total_seconds() == TOKEN_LIFETIME_SECONDS
 
 
 def _err(response: Any) -> tuple[int, str]:
@@ -198,7 +211,7 @@ def test_c1_eight_seats_is_the_maximum_and_concurrent_adds_get_distinct_seats(
     app: FastAPI, parent: TestClient
 ) -> None:
     session = open_session(parent, options=EIGHT_SEATS)
-    with ThreadPoolExecutor(max_workers=MAX_PLAYERS + 2) as pool:
+    with ThreadPoolExecutor(max_workers=SEAT_MAXIMUM + 2) as pool:
         responses = list(
             pool.map(
                 lambda label: parent.post(_players(session[1]), json={"label": label}),
@@ -218,19 +231,21 @@ def test_c1_eight_seats_is_the_maximum_and_concurrent_adds_get_distinct_seats(
     ("record", "limit"),
     [
         ({"options": {"players": 3}}, 3),
-        ({"options": {"players": 12}}, MAX_PLAYERS),  # a hand-edited session.json
-        ({"options": {"players": True}}, MAX_PLAYERS),
-        ({"options": {}}, MAX_PLAYERS),
-        ({}, MAX_PLAYERS),
+        ({"options": {"players": 12}}, SEAT_MAXIMUM),  # a hand-edited session.json
+        ({"options": {"players": True}}, SEAT_MAXIMUM),
+        ({"options": {}}, SEAT_MAXIMUM),
+        ({}, SEAT_MAXIMUM),
     ],
 )
 def test_c1_the_eight_seat_maximum_holds_whatever_session_json_says(
     record: dict[str, Any], limit: int
 ) -> None:
     assert seat_limit(record) == limit
-    full = GameState(players=[{"seat": f"p{n}"} for n in range(1, MAX_PLAYERS + 1)])
+    full = GameState(players=[{"seat": f"p{n}"} for n in range(1, SEAT_MAXIMUM + 1)])
     with pytest.raises(PlayersFullError):
-        decide_add_player(full, label="Child I", character=None, limit=seat_limit(record))
+        decide_add_player(
+            full, label="Child I", character_name=None, saved={}, limit=seat_limit(record)
+        )
 
 
 def test_c1_a_session_that_is_not_the_open_one_is_refused(
@@ -355,8 +370,8 @@ def test_c3_a_name_whose_slug_is_saved_reuses_that_character_and_its_saved_name(
     ("typed", "character_id"),
     [
         ("Captain Pebble", "captain-pebble"),
-        ("!!!", CHARACTER_FALLBACK_ID),
-        ("\u2728\u2728", CHARACTER_FALLBACK_ID),
+        ("!!!", FALLBACK_CHARACTER_ID),
+        ("\u2728\u2728", FALLBACK_CHARACTER_ID),
         ("Nul", "nul-2"),
         ("COM1", "com1-2"),
         ("Cr\u00e8me", "creme"),
@@ -372,13 +387,246 @@ def test_c3_new_names_follow_the_section_3_id_rule(
     assert player["name"] == typed
 
 
+def test_c3_a_reserved_slug_does_not_reuse_an_unrelated_saved_holder_of_its_suffix(
+    app: FastAPI, parent: TestClient, session: tuple[str, str]
+) -> None:
+    # "Nul" maps to nul-2, but the saved nul-2 is "Nul 2", another character: not reused.
+    cid, sid = session
+    _save_character(app, cid, "nul-2", "Nul 2")
+    parent.post(_players(sid), json={"label": "Child A", "character_name": "Nul"})
+    player = _view(parent)["state"]["players"][0]
+    assert (player["character_id"], player["name"]) == ("nul-3", "Nul")
+    # Anchor: typing the saved character's own name still reuses it.
+    parent.post(_players(sid), json={"label": "Child B", "character_name": "nul 2"})
+    player = _view(parent)["state"]["players"][1]
+    assert (player["character_id"], player["name"]) == ("nul-2", "Nul 2")
+
+
+def test_c3_a_reserved_slug_reuses_a_saved_character_of_the_same_name(
+    app: FastAPI, parent: TestClient, session: tuple[str, str]
+) -> None:
+    cid, sid = session
+    _save_character(app, cid, "nul-2", "Nul")
+    parent.post(_players(sid), json={"label": "Child A", "character_name": "NUL"})
+    player = _view(parent)["state"]["players"][0]
+    assert (player["character_id"], player["name"]) == ("nul-2", "Nul")
+
+
+def test_c3_a_reserved_slug_skips_an_unrelated_holder_in_this_session(
+    parent: TestClient, session: tuple[str, str]
+) -> None:
+    sid = session[1]
+    parent.post(_players(sid), json={"label": "Child A", "character_name": "Nul 2"})
+    response = parent.post(_players(sid), json={"label": "Child B", "character_name": "Nul"})
+    assert response.status_code == 201, response.text
+    ids = [p["character_id"] for p in _view(parent)["state"]["players"]]
+    assert ids == ["nul-2", "nul-3"]
+
+
+@pytest.mark.parametrize(
+    ("typed", "cleaned"),
+    [
+        ("Zip\u202eqaz", "Zipqaz"),  # right-to-left override
+        ("\u2066Zip\u2069", "Zip"),  # isolate pair
+        ("Zip\u200f", "Zip"),  # right-to-left mark
+        ("Z\x00i\x1bp\x7f", "Zip"),  # NUL, ESC, DEL
+        ("Zip\tthe\nGreat", "Zip the Great"),  # whitespace controls are word breaks
+        ("Zi\u200bp", "Zip"),  # zero-width space
+        ("Zip\u2060", "Zip"),  # word joiner
+        ("\ufeffZip", "Zip"),  # byte order mark
+        ("Z\u00adip", "Zip"),  # soft hyphen
+        ("\u3164Zip", "Zip"),  # Hangul filler
+    ],
+)
+def test_c3_labels_and_names_lose_control_and_bidi_characters(
+    app: FastAPI, parent: TestClient, session: tuple[str, str], typed: str, cleaned: str
+) -> None:
+    cid, sid = session
+    added = parent.post(_players(sid), json={"label": f"Child {typed}", "character_name": typed})
+    assert added.status_code == 201, added.text
+    player = _view(parent)["state"]["players"][0]
+    assert player["label"] == f"Child {cleaned}"
+    assert player["name"] == cleaned
+    parent.post(_character(sid, "p1"), json={"character_name": f"Lady {typed}"})
+    assert _view(parent)["state"]["players"][0]["name"] == f"Lady {cleaned}"
+    # The stored events hold the cleaned text only.
+    raw = app.state.engine.paths.events_file(cid, sid).read_text(encoding="utf-8")
+    for ch in "\u202e\u2066\u2069\u200f\u200b\u2060\ufeff\u00ad\u3164":
+        assert ch not in raw and json.dumps(ch)[1:-1] not in raw
+
+
+# The characters cleaning removes, spelled out here, not imported, so adding or removing a member
+# in the module (or here) fails a test.
+# LRM, RLM, ALM; LRE, RLE, PDF, LRO, RLO; LRI, RLI, FSI, PDI.
+STRIPPED_BIDI = frozenset(
+    "\u200e\u200f\u061c\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+# Zero-width space, word joiner, byte order mark, soft hyphen, Hangul filler.
+STRIPPED_INVISIBLE = frozenset("\u200b\u2060\ufeff\u00ad\u3164")
+# Representative non-whitespace controls: NUL, SOH, ESC, DEL and the C1 control CSI. (The
+# whitespace controls, tab, newline, U+001C..U+001F and NEL, are word breaks instead.)
+STRIPPED_CONTROLS = frozenset("\x00\x01\x1b\x7f\x9b")
+
+
+def test_c3_the_stripped_sets_are_exactly_the_spelled_out_ones() -> None:
+    assert BIDI_CONTROLS == STRIPPED_BIDI
+    assert ZERO_WIDTH == STRIPPED_INVISIBLE
+
+
+@pytest.mark.parametrize(
+    "ch",
+    [
+        pytest.param(ch, id=f"U+{ord(ch):04X}")
+        for ch in sorted(STRIPPED_BIDI | STRIPPED_INVISIBLE | STRIPPED_CONTROLS)
+    ],
+)
+def test_c3_each_invisible_or_control_character_is_removed(ch: str) -> None:
+    assert clean_text(f"Zi{ch}p", "name") == "Zip"
+    with pytest.raises(InvalidNameError):
+        clean_text(ch * 3, "name")
+
+
+# Visible ink means a letter, number, punctuation or symbol (L*, N*, P*, S*) outside this set
+# of letters and symbols that render as blank space. Spelled out here, not imported, so a change
+# to the module's set fails a test.
+VISIBLE_CATEGORY_INITIALS = "LNPS"
+RENDERS_BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800\U00016fe4")
+
+# One representative of every family that renders blank on its own.
+BLANK_ON_ITS_OWN = {
+    "text variation selector": "\ufe0e",
+    "emoji variation selector": "\ufe0f",
+    "supplementary variation selector": "\U000e0100",
+    "Mongolian free variation selector": "\u180b",
+    "Mongolian fourth free variation selector": "\u180f",
+    "Mongolian vowel separator": "\u180e",
+    "combining grapheme joiner": "\u034f",
+    "Hangul choseong filler": "\u115f",
+    "Hangul jungseong filler": "\u1160",
+    "Hangul filler": "\u3164",
+    "halfwidth Hangul filler": "\uffa0",
+    "Khmer inherent vowel aq": "\u17b4",
+    "Khmer inherent vowel aa": "\u17b5",
+    "Khitan small script filler": "\U00016fe4",
+    "braille pattern blank": "\u2800",
+    "lone combining mark Mn": "\u0301",
+    "lone spacing mark Mc": "\u0903",
+    "lone enclosing mark Me": "\u20dd",
+    "zero-width non-joiner": "\u200c",
+    "zero-width joiner": "\u200d",
+    "space separator Zs": "\u3000",
+    "line separator Zl": "\u2028",
+    "paragraph separator Zp": "\u2029",
+    "control Cc": "\x00",
+    "zero-width space Cf": "\u200b",
+    "format Cf": "\u2061",
+    "tag letter Cf": "\U000e0067",
+    "private use Co": "\ue000",
+    "surrogate Cs": "\ud800",
+    "unassigned Cn": "\u0378",
+}
+BLANK_TYPED = [
+    *(
+        pytest.param(typed, id=f"{family} {shape}")
+        for family, ch in BLANK_ON_ITS_OWN.items()
+        for shape, typed in (("alone", ch), ("repeated", ch * 3), ("spaced", f" {ch} \t{ch} "))
+    ),
+    pytest.param("".join(BLANK_ON_ITS_OWN.values()), id="all families mixed"),
+    pytest.param(" ".join(BLANK_ON_ITS_OWN.values()), id="all families mixed with spaces"),
+]
+
+
+@pytest.mark.parametrize("typed", BLANK_TYPED)
+def test_c3_text_with_no_visible_ink_is_empty(typed: str) -> None:
+    with pytest.raises(InvalidNameError):
+        clean_text(typed, "name")
+    assert clean_text(typed, "detail", allow_empty=True) == ""
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        pytest.param("Zip the Great", id="Latin"),
+        pytest.param("Cre\u0300me Zo\u0308e", id="combining marks on base letters"),
+        pytest.param("42", id="digits only"),
+        pytest.param("?!", id="punctuation only"),
+        pytest.param("\U0001f409\U0001f409", id="emoji only"),
+        pytest.param("\U0001f44b\U0001f3fd", id="emoji with a skin tone"),
+        pytest.param("\U0001f1fa\U0001f1f3", id="regional indicator flag"),
+        pytest.param(
+            "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+            id="tag sequence flag",
+        ),
+        pytest.param("\U0001f9d9\u200d\u2640\ufe0f", id="emoji joined with a joiner"),
+        pytest.param("1\ufe0f\u20e3", id="keycap"),
+        pytest.param("\u9f8d\u738b", id="CJK"),
+        pytest.param("\u0e21\u0e31\u0e07\u0e01\u0e23", id="Thai"),
+        pytest.param("\u0628\u0627\u0631\u0648", id="Arabic script"),
+        pytest.param("\u0928\u093e\u0917", id="Devanagari"),
+        pytest.param("\u0628\u0627\u200c\u0631\u0648", id="Persian-style word with a non-joiner"),
+        pytest.param("\u0915\u094d\u200d\u0937\u093e", id="Devanagari conjunct with a joiner"),
+        pytest.param("Z\ufe00ip", id="letter with a variation selector"),
+        pytest.param("\u1820\u180b", id="Mongolian letter with a free variation selector"),
+        pytest.param("\u02b0", id="lone modifier letter"),
+        pytest.param("\u3005", id="lone ideographic iteration mark"),
+    ],
+)
+def test_c3_text_with_visible_ink_is_kept_unchanged(typed: str) -> None:
+    assert clean_text(typed, "name") == typed
+    assert clean_text(typed, "detail", allow_empty=True) == typed
+
+
+def test_c3_every_code_point_alone_is_kept_only_if_it_renders_ink() -> None:
+    assert BLANK_RENDERING == RENDERS_BLANK
+    wrong: list[str] = []
+    marks: list[str] = []
+    for cp in range(0x110000):
+        ch = chr(cp)
+        initial = unicodedata.category(ch)[0]
+        if initial == "M":
+            marks.append(ch)
+        visible = (
+            initial in VISIBLE_CATEGORY_INITIALS
+            and ch not in RENDERS_BLANK
+            and strip_controls(ch) == ch
+        )
+        if clean_text(ch, "name", allow_empty=True) != (ch if visible else ""):
+            wrong.append(f"U+{cp:04X}")
+    # A mark or variation selector on a visible base letter is kept.
+    wrong += [f"Z+U+{ord(m):04X}" for m in marks if clean_text(f"Z{m}", "name") != f"Z{m}"]
+    assert not wrong, wrong[:20]
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "\u202e\u202c",
+        "\x00\x01",
+        " \u200f ",
+        "\u200b\ufeff",
+        "\u00ad\u3164\u2060",
+        " \u200d ",
+        "\u200c\u200c",
+        "\ufe0f\u0301",
+        "\u115f \u2800",
+    ],
+)
+def test_c3_a_name_with_no_visible_ink_is_refused_by_both_routes(
+    parent: TestClient, session: tuple[str, str], typed: str
+) -> None:
+    sid = session[1]
+    assert _err(parent.post(_players(sid), json={"label": typed})) == (422, "invalid_name")
+    response = parent.post(_players(sid), json={"label": "Child A", "character_name": typed})
+    assert _err(response) == (422, "invalid_name")
+
+
 def test_c3_a_saved_fallback_character_is_reused_for_an_empty_slug(
     app: FastAPI, parent: TestClient, session: tuple[str, str]
 ) -> None:
-    _save_character(app, session[0], CHARACTER_FALLBACK_ID, "The Hum")
+    _save_character(app, session[0], FALLBACK_CHARACTER_ID, "The Hum")
     parent.post(_players(session[1]), json={"label": "Child A", "character_name": "???"})
     player = _view(parent)["state"]["players"][0]
-    assert (player["character_id"], player["name"]) == (CHARACTER_FALLBACK_ID, "The Hum")
+    assert (player["character_id"], player["name"]) == (FALLBACK_CHARACTER_ID, "The Hum")
 
 
 def test_c3_two_seats_cannot_hold_the_same_character(
@@ -536,7 +784,7 @@ def test_c10_the_parent_view_shows_players_pairing_state_and_saved_characters(
     assert _view(parent)["paired_seats"] == []
     pair_child(app, parent, "p1")
     assert _view(parent)["paired_seats"] == ["p1"]
-    now.advance(seconds=DEFAULT_TOKEN_TTL.total_seconds())
+    now.advance(seconds=TOKEN_LIFETIME_SECONDS)
     conn = connect(app.state.db_path)
     try:  # the parent's own token expired with it; sign in again
         parent.headers[TOKEN_HEADER] = issue_token(conn, TokenScope.parent, now=now()).token

@@ -134,6 +134,58 @@ class ChildSeatGoneError(AppError):
     status = 403
 
 
+class InvalidRequestError(AppError):
+    """A body that is well-formed JSON but asks for something the route cannot do (the same code
+    the request-validation handler uses)."""
+
+    code = "invalid_request"
+    status = 422
+
+
+# --- play (Step 5) -------------------------------------------------------------------------------
+
+
+class SessionNotPlayingError(AppError):
+    """Play routes work only while the session is playing (after Start, before End)."""
+
+    code = "session_not_playing"
+    status = 409
+
+
+class CastMemberNotFoundError(NotFoundError):
+    """No NPC or enemy of that name is in the scene."""
+
+    code = "cast_member_not_found"
+
+
+class CastNameTakenError(AppError):
+    """An NPC or enemy of that name is already in the scene."""
+
+    code = "cast_name_taken"
+    status = 409
+
+
+class ActionSetNotCurrentError(AppError):
+    """The action set is not the one on screen (resolved, replaced, or never shown)."""
+
+    code = "action_set_not_current"
+    status = 409
+
+
+class ActionSetNotForSeatError(AppError):
+    """The action set is aimed at another seat."""
+
+    code = "action_set_not_for_seat"
+    status = 403
+
+
+class InvalidChoiceError(AppError):
+    """``choice_index`` is not one of the action set's choices."""
+
+    code = "invalid_choice"
+    status = 422
+
+
 class InvalidEventError(AppError):
     code = "invalid_event"
     status = 400

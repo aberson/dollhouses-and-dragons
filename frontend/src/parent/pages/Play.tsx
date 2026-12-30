@@ -1,0 +1,74 @@
+// Play page: run the session by hand. The state panel (with the adventure seed) sets the scene,
+// the activity and the cast; the action set editor shows buttons to everyone or to one seat; the
+// picks panel shows each seat's pick and resolves the action. Every change re-reads the parent
+// view (onChanged); the session.state signal does the same for changes made elsewhere, such as a
+// child's pick.
+
+import type { JSX } from "react";
+
+import type { ApiClient } from "../../shared/api";
+import type { ParentView } from "../../shared/types";
+import { ActionSetEditor, seatName } from "../components/ActionSetEditor";
+import { PicksPanel } from "../components/PicksPanel";
+import { StatePanel } from "../components/StatePanel";
+
+export interface PlayProps {
+  api: ApiClient;
+  view: ParentView;
+  onChanged: () => void;
+}
+
+export function Play(props: PlayProps): JSX.Element {
+  const { api, view, onChanged } = props;
+  const { campaign, session, state } = view;
+  return (
+    <section data-testid="play-page" style={{ maxWidth: 1100, margin: "16px auto", padding: 16 }}>
+      <h1 style={{ fontSize: 24 }}>
+        Playing: {campaign.name}, {session.name}
+      </h1>
+      <ul
+        data-testid="play-players"
+        style={{ display: "flex", gap: 16, listStyle: "none", padding: 0 }}
+      >
+        {state.players.map((p) => (
+          <li key={p.seat}>{seatName(p)}</li>
+        ))}
+      </ul>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
+          gap: 16,
+          alignItems: "start",
+        }}
+      >
+        <StatePanel
+          api={api}
+          sessionId={session.id}
+          state={state}
+          seed={session.options.seed}
+          onChanged={onChanged}
+        />
+        <div>
+          <ActionSetEditor
+            api={api}
+            sessionId={session.id}
+            players={state.players}
+            replacing={state.action_set !== null}
+            onChanged={onChanged}
+          />
+          {/* Keyed by set, so an outcome typed for one set is not sent for its replacement. */}
+          <PicksPanel
+            key={state.action_set?.id ?? "none"}
+            api={api}
+            sessionId={session.id}
+            actionSet={state.action_set}
+            players={state.players}
+            viewMode={session.options.view_mode}
+            onChanged={onChanged}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}

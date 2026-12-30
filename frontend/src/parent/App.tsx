@@ -1,11 +1,12 @@
 // Parent control page. With no PIN set it shows PIN setup; otherwise PIN login. Signed in, it
 // shows the page for the open session's state: Setup (no session open), Lobby (status lobby) or
-// the Play placeholder (status playing; the Play page arrives in Step 5). The state is read from
-// GET /api/sessions/current, so a reload lands on the same page.
+// Play (status playing). The state is read from GET /api/sessions/current, so a reload lands on
+// the same page.
 // The parent token is kept for the browser session only (sessionStorage) and sent on every API
 // call by the shared request wrapper. The WebSocket client (all topics) re-reads the view on each
-// session.state signal and after a reconnect; when the server refuses the token (close 1008) it
-// clears the token and the page goes back to PIN login.
+// session.state signal and whenever its socket is accepted (first connect and every reconnect);
+// when the server refuses the token (close 1008) it clears the token and the page goes back to
+// PIN login. A refresh that fails keeps the current page and shows the error above it.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
@@ -16,6 +17,7 @@ import type { WsClientOptions } from "../shared/wsClient";
 import { PinLogin } from "./components/PinLogin";
 import { PinSetup } from "./components/PinSetup";
 import { Lobby } from "./pages/Lobby";
+import { Play } from "./pages/Play";
 import { Setup } from "./pages/Setup";
 import { ParentWsClient } from "./ws";
 
@@ -85,7 +87,7 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
       onEnvelope: (envelope) => {
         if (envelope.topic === "session.state") reload();
       },
-      onReconnect: reload,
+      onReady: reload,
       clearToken: () => api.tokens.clear(),
       onAuthRefused,
     });
@@ -93,7 +95,15 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
     return () => client.stop();
   }, [api, makeWs, onAuthRefused, reload]);
 
-  const page: SessionPage = error !== null ? "error" : pageFor(view);
+  // A failed refresh keeps the page that is showing (and anything typed into it) and says so
+  // above it; the next signal or change tries again. Only a first load that fails has no page.
+  const page: SessionPage = view === undefined && error !== null ? "error" : pageFor(view);
+  const refreshError =
+    error !== null && page !== "error" ? (
+      <p role="alert" data-testid="session-refresh-error" style={{ color: "#c0392b" }}>
+        Could not refresh the session: {error}. Showing the last view.
+      </p>
+    ) : null;
   switch (page) {
     case "loading":
       return <p>Loading the session...</p>;
@@ -104,25 +114,25 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
         </p>
       );
     case "setup":
-      return <Setup api={api} onSessionCreated={reload} />;
+      return (
+        <>
+          {refreshError}
+          <Setup api={api} onSessionCreated={reload} />
+        </>
+      );
     case "lobby":
-      return <Lobby api={api} view={view!} onChanged={reload} />;
+      return (
+        <>
+          {refreshError}
+          <Lobby api={api} view={view!} onChanged={reload} />
+        </>
+      );
     case "play":
       return (
-        <section data-testid="play-page" style={{ maxWidth: 640, margin: "24px auto" }}>
-          <h1 style={{ fontSize: 24 }}>
-            Playing: {view!.campaign.name}, {view!.session.name}
-          </h1>
-          <ul>
-            {view!.state.players.map((p) => (
-              <li key={p.seat}>
-                {p.label}
-                {p.name !== null && ` as ${p.name}`}
-              </li>
-            ))}
-          </ul>
-          <p>The play controls arrive in a later step.</p>
-        </section>
+        <>
+          {refreshError}
+          <Play api={api} view={view!} onChanged={reload} />
+        </>
       );
   }
 }

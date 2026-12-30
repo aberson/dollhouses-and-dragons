@@ -11,6 +11,11 @@
 // server accepts the auth message (its "ready" reply), never on socket open: the server accepts
 // the upgrade before it looks at the token, so an open socket proves nothing.
 //
+// onReady fires on every accepted auth, the first one included. A page fetches its view, then the
+// socket becomes ready a moment later; a change that lands in between sends its session.state
+// signal to nobody, so the page re-reads its view on ready as well as on each signal. After a
+// reconnect the same call catches up on every signal missed while the socket was down.
+//
 // A policy close (1008) means the server refused the token or the session (unknown, revoked or
 // expired token; a child's session has ended). Retrying cannot help, so the client stops
 // reconnecting, calls clearToken, then onAuthRefused, so the page can send the parent back to PIN
@@ -65,7 +70,7 @@ export interface WsClientOptions {
   onEnvelope: (envelope: Envelope) => void;
   onState?: (state: WsState) => void;
   onRejected?: (rejected: string[]) => void;
-  onReconnect?: () => void; // fires on every accepted auth after the first
+  onReady?: () => void; // fires on every accepted auth, the first included (re-read your view)
   // After a policy close (1008): reconnecting has stopped. clearToken runs first, then
   // onAuthRefused (parent: back to PIN login; child: back to pairing).
   clearToken?: () => void;
@@ -83,7 +88,6 @@ export class WsClient {
   private socket: WebSocket | null = null;
   private state: WsState = "idle";
   private attempt = 0;
-  private hasEverConnected = false;
   private stopped = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -206,11 +210,7 @@ export class WsClient {
       // The server accepted the token: only now is the connection good.
       this.attempt = 0;
       this.setState("open");
-      const wasReconnect = this.hasEverConnected;
-      this.hasEverConnected = true;
-      if (wasReconnect) {
-        this.opts.onReconnect?.();
-      }
+      this.opts.onReady?.();
       return;
     }
     if (kind === "subscribed" || kind === "error") {

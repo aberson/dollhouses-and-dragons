@@ -250,16 +250,21 @@ def test_c6_every_non_source_event_type_is_planted_by_this_test() -> None:
     assert not set(PLANTED) & CHILD_SOURCES
 
 
+@pytest.mark.parametrize("scene", ["Forest", None], ids=["scene-set", "empty-scene"])
 @pytest.mark.parametrize("view_mode", ["per-child", "party"])
 def test_c6_planted_non_approval_events_leave_the_child_view_unchanged(
-    app: FastAPI, parent: TestClient, view_mode: str
+    app: FastAPI, parent: TestClient, view_mode: str, scene: str | None
 ) -> None:
+    # With no scene set, a fallback such as ``scene.title or activity.title`` would show the
+    # planted activity title; with one set, it would hide behind the scene.
     options = PARTY_OPTIONS if view_mode == "party" else None
     cid, sid = open_session(parent, options=options, players=EIGHT_PLAYERS[:2])
     _set_character(parent, sid, "p1", "Captain Pebble")
     token = pair_child(app, parent, "party" if view_mode == "party" else "p1")
-    append_event(parent, cid, sid, "scene_set", {"title": "Forest", "detail": f"{SECRET}-scene"})
+    if scene is not None:
+        append_event(parent, cid, sid, "scene_set", {"title": scene, "detail": f"{SECRET}-scene"})
     before = _view(app, token)
+    assert before["scene_title"] == (scene or "")
     for event_type, payloads in PLANTED.items():
         for data in payloads:
             append_event(parent, cid, sid, event_type, data)
@@ -276,7 +281,7 @@ def test_c6_planted_non_approval_events_leave_the_child_view_unchanged(
     assert _without_version(_view(app, token)) == _without_version(before)
     # The parent sees what the child does not (the planted events did land).
     parent_view = json.dumps(parent.get("/api/sessions/current").json())
-    for marker in ("activity", "steer", "scene"):
+    for marker in ("activity", "steer", *(["scene"] if scene is not None else [])):
         assert f"{SECRET}-{marker}" in parent_view, marker
 
 

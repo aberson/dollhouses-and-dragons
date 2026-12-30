@@ -7,7 +7,12 @@ Seats are given in order (``p1``, ``p2``, ...) up to the session's ``players`` o
 past the 8-seat maximum. A character name becomes a character id by the plan's section 3 rule
 (slug of the name, ``character`` when the slug is empty, a reserved device name gets ``-2``);
 when that id is already saved in the campaign the saved character is reused, saved name and all.
+A suffixed id (``nul-2`` for "Nul") is reused only when its holder's own name slugs to the same
+base (``nul``); a holder of another name ("Nul 2") is unrelated, so the next free suffix is used.
 Two seats of one session never hold the same character (409 ``character_taken``).
+
+Labels and character names go through :func:`dnd.core.text.clean_text`: control and
+bidirectional-control characters are removed and whitespace is collapsed.
 
 Every decision runs inside :meth:`Engine.transact`, under the session's lock, so two requests at
 once cannot take the same seat or the same character. Each appended event publishes a
@@ -17,7 +22,7 @@ once cannot take the same seat or the same character. Each appended event publis
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Final
 
@@ -34,11 +39,12 @@ from dnd.core.errors import (
     PlayersFullError,
     SeatNotFoundError,
 )
+from dnd.core.text import clean_text
 from dnd.game.engine import Engine
 from dnd.game.state import GameState
 from dnd.game.views import find_player
-from dnd.storage.campaigns import character_id_for, list_characters
-from dnd.storage.paths import validate_seat
+from dnd.storage.campaigns import base_slug, id_candidates, list_characters
+from dnd.storage.paths import CHARACTER_FALLBACK_ID, validate_seat
 from dnd.storage.sessions import read_session
 
 MAX_LABEL_LENGTH: Final = 40
@@ -71,27 +77,48 @@ def seat_param(seat: str) -> str:
 Seat = Annotated[str, Depends(seat_param)]
 
 
-def clean_text(value: str, what: str) -> str:
-    """Collapse runs of whitespace and trim; empty after that is 422 ``invalid_name``."""
-    cleaned = " ".join(value.split())
-    if not cleaned:
-        raise InvalidNameError(f"{what} must not be empty")
-    return cleaned
-
-
 @dataclass(frozen=True, slots=True)
 class Character:
     character_id: str
     name: str
 
 
-def resolve_character(typed: str, saved: dict[str, str]) -> Character:
-    """The character a typed name means: a saved one with the same id, or a new one."""
+def _session_holders(state: GameState | None) -> dict[str, str]:
+    """``character_id -> name`` for the characters this session's seats hold."""
+    holders: dict[str, str] = {}
+    if state is None:
+        return holders
+    for player in state.players:
+        character_id, name = player.get("character_id"), player.get("name")
+        if isinstance(character_id, str) and isinstance(name, str):
+            holders[character_id] = name
+    return holders
+
+
+def resolve_character(
+    typed: str, saved: Mapping[str, str], state: GameState | None = None
+) -> Character:
+    """The character a typed name means: a saved one with the same id, or a new one.
+
+    The first candidate id (the name's slug) is reused whenever it is saved. A suffixed candidate
+    (only reached when the slug is a reserved device name, for example ``nul`` -> ``nul-2``)
+    belongs to the typed name only if its holder's name has the same base slug; an unrelated
+    holder, saved or in this session, is skipped for the next suffix.
+    """
     display = clean_text(typed, "character name")
-    character_id = character_id_for(display)
-    if character_id in saved:
-        return Character(character_id, saved[character_id])
-    return Character(character_id, display)
+    base = base_slug(display, CHARACTER_FALLBACK_ID)
+    in_session = _session_holders(state)
+    for candidate in id_candidates(base):
+        if candidate == base:
+            if candidate in saved:
+                return Character(candidate, saved[candidate])
+            return Character(candidate, display)
+        holder = saved.get(candidate, in_session.get(candidate))
+        if holder is None:
+            return Character(candidate, display)
+        if base_slug(holder, CHARACTER_FALLBACK_ID) == base:
+            return Character(candidate, holder)
+    raise InvalidNameError("too many characters with this name")  # pragma: no cover
 
 
 def _check_free(state: GameState, character: Character, seat: str) -> None:
@@ -118,24 +145,31 @@ def seat_limit(session_record: dict[str, Any]) -> int:
 
 
 def decide_add_player(
-    state: GameState, *, label: str, character: Character | None, limit: int
+    state: GameState,
+    *,
+    label: str,
+    character_name: str | None,
+    saved: Mapping[str, str],
+    limit: int,
 ) -> Sequence[tuple[str, object]]:
     taken = {player.get("seat") for player in state.players}
     if len(taken) >= limit:
         raise PlayersFullError(f"this session has room for {limit} players")
     seat = next(f"p{n}" for n in range(1, MAX_PLAYERS + 1) if f"p{n}" not in taken)
     events: list[tuple[str, object]] = [("player_added", {"seat": seat, "label": label})]
-    if character is not None:
+    if character_name is not None:
+        character = resolve_character(character_name, saved, state)
         _check_free(state, character, seat)
         events.append(_character_event(seat, character))
     return events
 
 
 def decide_set_character(
-    state: GameState, *, seat: str, character: Character
+    state: GameState, *, seat: str, character_name: str, saved: Mapping[str, str]
 ) -> Sequence[tuple[str, object]]:
     if find_player(state, seat) is None:
         raise SeatNotFoundError(f"no player sits in seat {seat}")
+    character = resolve_character(character_name, saved, state)
     _check_free(state, character, seat)
     return [_character_event(seat, character)]
 
@@ -162,13 +196,14 @@ async def post_player(
     cid, sid, limit, saved = await asyncio.to_thread(
         _lobby_inputs, engine, session_id, want_saved=body.character_name is not None
     )
-    character = (
-        resolve_character(body.character_name, saved) if body.character_name is not None else None
-    )
+    if body.character_name is not None:
+        clean_text(body.character_name, "character name")  # refuse a blank name before the lock
     events = await engine.transact(
         cid,
         sid,
-        lambda state: decide_add_player(state, label=label, character=character, limit=limit),
+        lambda state: decide_add_player(
+            state, label=label, character_name=body.character_name, saved=saved, limit=limit
+        ),
     )
     return {"seat": events[0].data["seat"], "version": events[-1].seq}
 
@@ -180,9 +215,12 @@ async def post_character(
     cid, sid, _limit, saved = await asyncio.to_thread(
         _lobby_inputs, engine, session_id, want_saved=True
     )
-    character = resolve_character(body.character_name, saved)
     events = await engine.transact(
-        cid, sid, lambda state: decide_set_character(state, seat=seat, character=character)
+        cid,
+        sid,
+        lambda state: decide_set_character(
+            state, seat=seat, character_name=body.character_name, saved=saved
+        ),
     )
     return {"version": events[-1].seq}
 

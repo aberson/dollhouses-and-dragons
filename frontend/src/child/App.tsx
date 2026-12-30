@@ -1,12 +1,16 @@
 // Child screen. Without a child token it shows the pairing screen; with one it shows the child
 // view from GET /api/child/view: per-child, the seat header (avatar placeholder top left, name top
-// middle) and an empty main area; on a shared party screen, every seat.
+// middle); on a shared party screen, every seat. The main area shows the scene title (until
+// pictures arrive) and, over its lower middle, the action buttons: one tap picks
+// (POST /api/child/pick), the "?" beside each reads it aloud. The screen is kept awake while
+// paired (Screen Wake Lock, where the browser has it).
 //
 // The device holds only its child token (browser session storage, its own key) and its own view;
 // it never calls a parent route or stores anything else. The view is re-read on each
-// session.state signal and after a reconnect. Whenever the server refuses the token (HTTP 401, a
-// seat that is no longer in the session, or WebSocket close 1008 when the session ends) the token
-// is cleared and the device goes back to the pairing screen.
+// session.state signal, after each pick, and whenever its socket is accepted (first connect and
+// every reconnect). Whenever the server refuses the token (HTTP 401, a seat that is no longer in
+// the session, or WebSocket close 1008 when the session ends) the token is cleared and the device
+// goes back to the pairing screen.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
@@ -18,15 +22,24 @@ import {
   isAbortError,
   sessionTokenStore,
 } from "../shared/api";
-import type { ChildView } from "../shared/types";
+import type { ChildView, VersionResponse } from "../shared/types";
 import type { WsClientOptions } from "../shared/wsClient";
+import { ActionButtons } from "./components/ActionButtons";
 import { PairScreen } from "./components/PairScreen";
 import { PartyHeader } from "./components/PartyHeader";
 import { SeatHeader } from "./components/SeatHeader";
+import { holdScreenWakeLock } from "./wakeLock";
 import { ChildWsClient } from "./ws";
 
 // Refusals that mean "pair this device again" (401s are handled by the request wrapper).
 const REPAIR_CODES = new Set(["child_seat_gone", "auth_scope_forbidden"]);
+// A pick refused because the buttons changed meanwhile: re-read the view, no error to show.
+const STALE_PICK_CODES = new Set(["action_set_not_current", "session_not_playing"]);
+
+// Hold a screen wake lock while mounted; take it again when the page becomes visible.
+function useScreenWakeLock(): void {
+  useEffect(() => holdScreenWakeLock(), []);
+}
 
 export interface ChildAppProps {
   api?: ApiClient;
@@ -47,6 +60,31 @@ function ChildScreen(props: ChildScreenProps): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const reload = useCallback(() => setReloads((n) => n + 1), []);
+  useScreenWakeLock();
+
+  const pick = useCallback(
+    async (actionSetId: string, choiceIndex: number): Promise<void> => {
+      try {
+        await api.post<VersionResponse>("/api/child/pick", {
+          action_set_id: actionSetId,
+          choice_index: choiceIndex,
+        });
+      } catch (err) {
+        if (err instanceof ApiError && STALE_PICK_CODES.has(err.code)) {
+          reload();
+          return;
+        }
+        if (err instanceof ApiError && REPAIR_CODES.has(err.code)) {
+          api.tokens.clear();
+          onUnpaired();
+          return;
+        }
+        throw err;
+      }
+      reload();
+    },
+    [api, onUnpaired, reload],
+  );
 
   useEffect(() => {
     const aborter = new AbortController();
@@ -76,7 +114,7 @@ function ChildScreen(props: ChildScreenProps): JSX.Element {
       onEnvelope: (envelope) => {
         if (envelope.topic === "session.state") reload();
       },
-      onReconnect: reload,
+      onReady: reload,
       clearToken: () => api.tokens.clear(),
       onAuthRefused: onUnpaired,
     });
@@ -91,6 +129,7 @@ function ChildScreen(props: ChildScreenProps): JSX.Element {
       </p>
     );
   }
+  const actionSet = view.action_set;
   return (
     <div data-testid="child-view" data-view-mode={view.view_mode} style={{ minHeight: "100vh" }}>
       {view.view_mode === "party" ? (
@@ -103,7 +142,30 @@ function ChildScreen(props: ChildScreenProps): JSX.Element {
           {error}
         </p>
       )}
-      <div data-testid="child-main" style={{ minHeight: "60vh" }} />
+      <div
+        data-testid="child-main"
+        style={{
+          minHeight: "60vh",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+        }}
+      >
+        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          {view.main_image_url === null && view.scene_title !== "" && (
+            <h2 data-testid="scene-title" style={{ fontSize: 48, textAlign: "center", margin: 16 }}>
+              {view.scene_title}
+            </h2>
+          )}
+        </div>
+        {actionSet !== null && (
+          <ActionButtons
+            key={actionSet.id}
+            actionSet={actionSet}
+            onPick={(index) => pick(actionSet.id, index)}
+          />
+        )}
+      </div>
     </div>
   );
 }

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import re
 
+from fastapi.testclient import TestClient
+
 from dnd.config import REPO_ROOT
 from dnd.game.events import EVENT_TYPES, SUGGESTION_KINDS
 from dnd.game.views import CHILD_SEAT_KEYS, CHILD_VIEW_KEYS
+from helpers import open_session
 
 TYPES_TS = REPO_ROOT / "frontend" / "src" / "shared" / "types.ts"
 
@@ -36,3 +39,22 @@ def _ts_interface_keys(name: str) -> tuple[str, ...]:
 def test_child_view_type_matches_backend() -> None:
     assert _ts_interface_keys("ChildView") == CHILD_VIEW_KEYS
     assert _ts_interface_keys("ChildSeat") == CHILD_SEAT_KEYS
+
+
+def test_parent_view_types_match_backend(client: TestClient) -> None:
+    """The parent view as ``build_parent_view`` returns it for a real playing session with an
+    action set on screen, against ``ParentView``, ``GameState``, ``ParentActionSet`` and
+    ``Player``."""
+    _, sid = open_session(client, players=("Child A", "Child B"))
+    assert client.post(f"/api/sessions/{sid}/start").status_code == 200
+    shown = client.post(
+        f"/api/sessions/{sid}/action-sets", json={"prompt": "Go?", "choices": ["Yes", "No"]}
+    )
+    assert shown.status_code == 201, shown.text
+    view = client.get("/api/sessions/current").json()
+    state = view["state"]
+    assert _ts_interface_keys("ParentView") == tuple(view)
+    assert _ts_interface_keys("ParentActionSet") == tuple(state["action_set"])
+    assert _ts_interface_keys("Player") == tuple(state["players"][0])
+    # GameState mirrors only the fields the pages use so far; each must exist in the backend.
+    assert set(_ts_interface_keys("GameState")) <= set(state)

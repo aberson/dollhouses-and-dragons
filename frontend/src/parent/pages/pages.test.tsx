@@ -10,7 +10,8 @@ import { installFakeWebSocket } from "../../shared/fakeSocket.testutil";
 import type { FakeSocket } from "../../shared/fakeSocket.testutil";
 import { apiError, callsTo, fakeServer, json } from "../../shared/fakeServer.testutil";
 import type { Call, Route } from "../../shared/fakeServer.testutil";
-import type { ParentView, Player, SessionOptions } from "../../shared/types";
+import type { ParentActionSet, ParentView, Player, SessionOptions } from "../../shared/types";
+import { MAX_BACKOFF_MS } from "../../shared/wsClient";
 import ParentApp from "../App";
 import { optionsFromForm, DEFAULT_FORM } from "./Setup";
 
@@ -30,6 +31,9 @@ function makeView(options: Partial<SessionOptions> = {}, players: Player[] = [])
       players,
       scene: { title: "", detail: "" },
       activity: { title: "", detail: "" },
+      npcs: [],
+      enemies: [],
+      action_set: null,
     },
     suggestions: [],
     story_so_far: "",
@@ -59,6 +63,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -321,22 +326,49 @@ describe("pages follow the session state", () => {
     );
     render(<ParentApp />);
     await screen.findByTestId("setup-page");
-    // A session was opened elsewhere while the socket was down.
-    view = makeView();
     act(() => {
-      const first = sockets[0]!;
-      first.triggerOpen();
-      first.triggerMessage({ type: "ready" });
-      first.triggerClose(1006);
+      sockets[0]!.triggerOpen();
+      sockets[0]!.triggerMessage({ type: "ready" });
     });
-    // The client reconnects after its backoff; drive the new socket to ready.
-    await waitFor(() => expect(sockets.length).toBe(2), { timeout: 3000 });
+    await waitFor(() => expect(callsTo(calls, "GET", "/api/sessions/current")).toHaveLength(2));
+    // The socket drops; a session is opened elsewhere while it is down.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    act(() => sockets[0]!.triggerClose(1006));
+    view = makeView();
+    expect(sockets).toHaveLength(1);
+    // The client reconnects after its backoff (fake timers: no real waiting).
+    act(() => {
+      vi.advanceTimersByTime(MAX_BACKOFF_MS);
+    });
+    expect(sockets).toHaveLength(2);
+    vi.useRealTimers();
+    expect(screen.getByTestId("setup-page")).toBeTruthy();
     act(() => {
       sockets[1]!.triggerOpen();
       sockets[1]!.triggerMessage({ type: "ready" });
     });
     expect(await screen.findByTestId("lobby-page")).toBeTruthy();
-    expect(callsTo(calls, "GET", "/api/sessions/current").length).toBeGreaterThanOrEqual(2);
+    expect(callsTo(calls, "GET", "/api/sessions/current")).toHaveLength(3);
+  });
+
+  it("re-reads the view when the socket is first accepted, so an early change is not missed", async () => {
+    let view: ParentView | null = null;
+    fakeServer(
+      signedInRoutes({
+        "GET /api/sessions/current": () =>
+          view === null ? apiError(404, "no_open_session") : json(200, view),
+        "GET /api/campaigns": () => json(200, []),
+      }),
+    );
+    render(<ParentApp />);
+    await screen.findByTestId("setup-page");
+    // A session opens after the first fetch but before the socket is ready.
+    view = makeView();
+    act(() => {
+      sockets[0]!.triggerOpen();
+      sockets[0]!.triggerMessage({ type: "ready" });
+    });
+    expect(await screen.findByTestId("lobby-page")).toBeTruthy();
   });
 
   it("the socket authenticates with the parent token, and a refused token goes back to PIN login", async () => {
@@ -367,5 +399,251 @@ describe("pages follow the session state", () => {
     const authed = calls.filter((c) => c.url !== "/api/auth/status");
     expect(authed.length).toBeGreaterThan(0);
     for (const call of authed) expect(call.headers.get(TOKEN_HEADER)).toBe(TOKEN);
+  });
+});
+
+// --- Play page -------------------------------------------------------------------------------
+
+function playingView(actionSet: ParentActionSet | null = null): ParentView {
+  const view = makeView(
+    { seed: { setting: "castle", difficulty: "gentle", creature: "a sleepy dragon" } },
+    [player("p1", "Child A", "Captain Pebble"), player("p2", "Child B", "Lady Fizz")],
+  );
+  return { ...view, state: { ...view.state, status: "playing", action_set: actionSet } };
+}
+
+describe("Play page", () => {
+  it("shows the seed, sets the scene and activity and adds and removes NPCs and enemies", async () => {
+    let view = playingView();
+    const calls = fakeServer(
+      signedInRoutes({
+        "GET /api/sessions/current": () => json(200, view),
+        "POST /api/sessions/session-001/state": (call) => {
+          const body = call.body as { op: string; title?: string; name?: string; detail?: string };
+          const state = { ...view.state };
+          if (body.op === "set_scene") state.scene = { title: body.title!, detail: body.detail ?? "" };
+          if (body.op === "set_activity")
+            state.activity = { title: body.title!, detail: body.detail ?? "" };
+          if (body.op === "add_npc")
+            state.npcs = [...state.npcs, { name: body.name!, detail: body.detail ?? "" }];
+          if (body.op === "add_enemy")
+            state.enemies = [...state.enemies, { name: body.name!, detail: body.detail ?? "" }];
+          if (body.op === "remove_npc") state.npcs = state.npcs.filter((n) => n.name !== body.name);
+          view = { ...view, state };
+          return json(200, { version: 20 });
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    const seed = await screen.findByTestId("play-seed");
+    expect(within(seed).getByTestId("seed-setting").textContent).toBe("castle");
+    expect(within(seed).getByTestId("seed-creature").textContent).toBe("a sleepy dragon");
+    expect(within(seed).getByTestId("seed-difficulty").textContent).toBe("gentle");
+    expect(screen.getByTestId("current-scene").textContent).toContain("Not set yet");
+
+    await user.type(screen.getByTestId("scene-title-input"), "Mossy Glade");
+    await user.type(screen.getByTestId("scene-detail-input"), "Soft green light");
+    await user.click(screen.getByTestId("set-scene"));
+    await waitFor(() =>
+      expect(screen.getByTestId("current-scene").textContent).toContain("Mossy Glade"),
+    );
+    expect((screen.getByTestId("scene-title-input") as HTMLInputElement).value).toBe("");
+
+    await user.type(screen.getByTestId("activity-title-input"), "Find the key");
+    await user.click(screen.getByTestId("set-activity"));
+    await user.type(screen.getByTestId("npc-name-input"), "Old Teapot");
+    await user.type(screen.getByTestId("npc-detail-input"), "Hums when happy");
+    await user.click(screen.getByTestId("add-npc"));
+    await user.type(screen.getByTestId("enemy-name-input"), "Sock Goblin");
+    await user.click(screen.getByTestId("add-enemy"));
+    expect((await screen.findByTestId("npc-0")).textContent).toContain("Old Teapot");
+    expect((await screen.findByTestId("enemy-0")).textContent).toContain("Sock Goblin");
+    await user.click(screen.getByTestId("remove-npc-0"));
+    await waitFor(() => expect(screen.queryByTestId("npc-0")).toBeNull());
+
+    expect(bodies(calls, "POST", "/api/sessions/session-001/state")).toEqual([
+      { op: "set_scene", title: "Mossy Glade", detail: "Soft green light" },
+      { op: "set_activity", title: "Find the key" },
+      { op: "add_npc", name: "Old Teapot", detail: "Hums when happy" },
+      { op: "add_enemy", name: "Sock Goblin" },
+      { op: "remove_npc", name: "Old Teapot" },
+    ]);
+  });
+
+  it("shows the server's refusal of a state change", async () => {
+    fakeServer(
+      signedInRoutes({
+        "GET /api/sessions/current": () => json(200, playingView()),
+        "POST /api/sessions/session-001/state": () =>
+          apiError(409, "cast_name_taken", {}, "an enemy called Sock Goblin is already in the scene"),
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    await user.type(await screen.findByTestId("enemy-name-input"), "sock goblin");
+    await user.click(screen.getByTestId("add-enemy"));
+    expect((await screen.findByTestId("state-error")).textContent).toContain("already in the scene");
+    expect((screen.getByTestId("enemy-name-input") as HTMLInputElement).value).toBe("sock goblin");
+  });
+
+  it("shows action buttons to everyone or to one seat, lists picks by seat and resolves", async () => {
+    let view = playingView();
+    const calls = fakeServer(
+      signedInRoutes({
+        "GET /api/sessions/current": () => json(200, view),
+        "POST /api/sessions/session-001/action-sets": (call) => {
+          const body = call.body as { prompt: string; choices: string[]; for_seat?: string };
+          const actionSet: ParentActionSet = {
+            id: "act-21",
+            prompt: body.prompt,
+            choices: body.choices,
+            for_seat: body.for_seat ?? null,
+            picks: {},
+          };
+          view = { ...view, state: { ...view.state, action_set: actionSet } };
+          return json(201, { id: "act-21", version: 21 });
+        },
+        "POST /api/sessions/session-001/action-sets/act-21/resolve": () => {
+          view = { ...view, state: { ...view.state, action_set: null } };
+          return json(200, { version: 24 });
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    expect((await screen.findByTestId("no-action-set")).textContent).toBe("No buttons on screen.");
+    const show = screen.getByTestId("show-action-set") as HTMLButtonElement;
+    await user.type(screen.getByTestId("action-prompt-input"), "Which way?");
+    await user.type(screen.getByTestId("action-choice-0"), "Left");
+    expect(show.disabled).toBe(true); // two choices are needed
+    await user.type(screen.getByTestId("action-choice-2"), "Up the tree");
+    expect(show.disabled).toBe(false);
+    await user.click(show);
+    expect(await screen.findByTestId("on-screen-prompt")).toBeTruthy();
+    expect(screen.getByTestId("on-screen-for").textContent).toBe("for everyone");
+    expect(screen.getByTestId("pick-p1").textContent).toBe("Child A (Captain Pebble): no pick yet");
+    expect(screen.getByTestId("pick-p2").textContent).toBe("Child B (Lady Fizz): no pick yet");
+
+    // Both children pick: the session.state signal re-reads the view.
+    view = {
+      ...view,
+      state: { ...view.state, action_set: { ...view.state.action_set!, picks: { p1: 0, p2: 1 } } },
+    };
+    act(() => {
+      sockets[0]!.triggerOpen();
+      sockets[0]!.triggerMessage({ type: "ready" });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("pick-p1").textContent).toBe("Child A (Captain Pebble): Left"),
+    );
+    expect(screen.getByTestId("pick-p2").textContent).toBe("Child B (Lady Fizz): Up the tree");
+
+    // Resolve with an outcome (a choice can fill it in).
+    const resolve = screen.getByTestId("resolve-action-set") as HTMLButtonElement;
+    expect(resolve.disabled).toBe(true);
+    await user.click(screen.getByTestId("use-choice-1"));
+    expect((screen.getByTestId("outcome-input") as HTMLInputElement).value).toBe("Up the tree");
+    await user.type(screen.getByTestId("outcome-input"), ", and they see the sea");
+    await user.click(resolve);
+    expect(await screen.findByTestId("no-action-set")).toBeTruthy();
+
+    // A set for one seat.
+    await user.type(screen.getByTestId("action-choice-0"), "Hop");
+    await user.type(screen.getByTestId("action-choice-1"), "Skip");
+    await user.selectOptions(screen.getByTestId("action-for-seat"), "p2");
+    await user.click(screen.getByTestId("show-action-set"));
+    await waitFor(() =>
+      expect(screen.getByTestId("on-screen-for").textContent).toBe("for Child B (Lady Fizz)"),
+    );
+    expect(screen.queryByTestId("pick-p1")).toBeNull();
+    expect(screen.getByTestId("pick-p2")).toBeTruthy();
+
+    expect(bodies(calls, "POST", "/api/sessions/session-001/action-sets")).toEqual([
+      { prompt: "Which way?", choices: ["Left", "Up the tree"] },
+      { prompt: "", choices: ["Hop", "Skip"], for_seat: "p2" },
+    ]);
+    expect(bodies(calls, "POST", "/api/sessions/session-001/action-sets/act-21/resolve")).toEqual([
+      { outcome: "Up the tree, and they see the sea" },
+    ]);
+  });
+
+  it("an outcome typed for one set is cleared when the set is replaced", async () => {
+    const first: ParentActionSet = {
+      id: "act-21",
+      prompt: "Which way?",
+      choices: ["Left", "Right"],
+      for_seat: null,
+      picks: {},
+    };
+    let view = playingView(first);
+    fakeServer(signedInRoutes({ "GET /api/sessions/current": () => json(200, view) }));
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    await user.type(await screen.findByTestId("outcome-input"), "They go left");
+    view = playingView({ ...first, id: "act-25", prompt: "Now what?" });
+    act(() => {
+      sockets[0]!.triggerOpen();
+      sockets[0]!.triggerMessage({ type: "ready" });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("on-screen-prompt").textContent).toContain("Now what?"),
+    );
+    expect((screen.getByTestId("outcome-input") as HTMLInputElement).value).toBe("");
+  });
+
+  it("a failed refresh keeps the page and what was typed, and says so", async () => {
+    let failing = false;
+    fakeServer(
+      signedInRoutes({
+        "GET /api/sessions/current": () =>
+          failing ? apiError(500, "internal_error", {}, "server hiccup") : json(200, playingView()),
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    await user.type(await screen.findByTestId("action-prompt-input"), "Which way?");
+    failing = true;
+    act(() => {
+      sockets[0]!.triggerOpen();
+      sockets[0]!.triggerMessage({ type: "ready" });
+    });
+    expect((await screen.findByTestId("session-refresh-error")).textContent).toContain(
+      "server hiccup",
+    );
+    expect(screen.getByTestId("play-page")).toBeTruthy();
+    expect((screen.getByTestId("action-prompt-input") as HTMLInputElement).value).toBe(
+      "Which way?",
+    );
+    expect(screen.queryByTestId("session-error")).toBeNull();
+    // The next signal succeeds: the error goes away.
+    failing = false;
+    act(() =>
+      sockets[0]!.triggerMessage({
+        topic: "session.state",
+        ts: "2026-12-29T18:00:00Z",
+        payload: { version: 30 },
+        schema_version: 1,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByTestId("session-refresh-error")).toBeNull());
+    expect((screen.getByTestId("action-prompt-input") as HTMLInputElement).value).toBe(
+      "Which way?",
+    );
+  });
+
+  it("on a party session the shared screen's pick is listed", async () => {
+    const view = playingView({
+      id: "act-30",
+      prompt: "Go?",
+      choices: ["Yes", "No"],
+      for_seat: null,
+      picks: { party: 1 },
+    });
+    view.session.options = { ...view.session.options, view_mode: "party" };
+    fakeServer(signedInRoutes({ "GET /api/sessions/current": () => json(200, view) }));
+    render(<ParentApp />);
+    expect((await screen.findByTestId("pick-party")).textContent).toBe("Shared screen: No");
+    expect(screen.queryByTestId("pick-p1")).toBeNull();
   });
 });

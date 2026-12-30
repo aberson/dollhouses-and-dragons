@@ -621,7 +621,7 @@ Appendix lists known transitive dependencies.
 ### Step 5: Play loop by hand
 - **Problem:** Fold in the Step 4 review notes first: make the shared WebSocket client call its refresh callback on the first accepted auth as well as on reconnects, so a change landing between a page's first fetch and its socket becoming ready is not missed; strip control characters and bidirectional-override characters from player labels and character names; make the child-view leak test also run with an empty scene so a fallback such as `scene.title or activity.title` cannot hide; when a typed name maps to a reserved-device slug (for example "Nul"), do not reuse an unrelated saved character that happens to hold the suffixed id; and drive the two reconnect tests with fake timers. Then build the parent Play page: state panel (showing the adventure seed) to set scene and activity and to add or remove NPCs and enemies; action set editor (for everyone or for one seat); picks panel; resolve. Build the child action buttons (large; one tap picks; a "?" button beside each reads it aloud, after toybox's `ChoiceReadButton`; copy toybox `tts.ts` and `wakeLock.ts`) and show the scene title in the main area until a picture exists.
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-29)
 - **Issue:** #5
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** a session playable by typing: scene, cast, action buttons, picks, outcomes.

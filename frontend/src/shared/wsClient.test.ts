@@ -189,22 +189,32 @@ describe("WsClient", () => {
     expect(onAuthRefused).not.toHaveBeenCalled();
   });
 
-  it("fires onReconnect only on the second accepted auth", () => {
-    const onReconnect = vi.fn();
+  it("fires onReady on every accepted auth, the first included, and never before ready", () => {
+    const onReady = vi.fn();
     const { client: c, socks } = client({
-      onReconnect,
+      onReady,
       setTimeoutImpl: immediateTimers(),
       random: () => 0.5,
     });
     c.start();
     socks[0]!.triggerOpen();
+    expect(onReady).not.toHaveBeenCalled();
     socks[0]!.triggerMessage(READY);
-    expect(onReconnect).not.toHaveBeenCalled();
+    expect(onReady).toHaveBeenCalledTimes(1);
     socks[0]!.triggerClose();
     socks[1]!.triggerOpen();
-    expect(onReconnect).not.toHaveBeenCalled();
+    expect(onReady).toHaveBeenCalledTimes(1);
     socks[1]!.triggerMessage(READY);
-    expect(onReconnect).toHaveBeenCalledTimes(1);
+    expect(onReady).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not fire onReady for a socket refused before ready", () => {
+    const onReady = vi.fn();
+    const { client: c, socks } = client({ onReady, setTimeoutImpl: recordingTimers([]) });
+    c.start();
+    socks[0]!.triggerOpen();
+    socks[0]!.triggerClose(CLOSE_POLICY);
+    expect(onReady).not.toHaveBeenCalled();
   });
 
   it("with no token sends nothing, closes and retries later", () => {

@@ -45,6 +45,11 @@ SUGGESTION_KINDS: Final[tuple[str, ...]] = (
     "character",
 )
 
+# An action set shows 2 to 4 buttons (plan section 3, ``action_set_shown``). The writer, the play
+# route and the frontend editor (``frontend/src/shared/types.ts``, checked by a test) use these.
+MIN_ACTION_CHOICES: Final = 2
+MAX_ACTION_CHOICES: Final = 4
+
 _EVENT_TYPE_SET: Final = frozenset(EVENT_TYPES)
 
 

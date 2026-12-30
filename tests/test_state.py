@@ -193,6 +193,19 @@ def test_c11_session_ended_and_unknown_references() -> None:
     assert [p["label"] for p in state.players] == ["Child A"]
 
 
+def test_c11_a_pick_for_a_replaced_action_set_is_ignored() -> None:
+    script: list[tuple[str, dict[str, Any]]] = [
+        ("action_set_shown", {"prompt": "First?", "choices": ["A", "B"]}),
+        ("action_set_shown", {"prompt": "Second?", "choices": ["C", "D"]}),
+        # A pick for act-1, which is no longer on screen (an old log or another producer).
+        ("action_picked", {"action_set_id": "act-1", "seat": "p1", "choice_index": 0}),
+    ]
+    state = fold(_events(script))
+    assert state.action_set is not None
+    assert state.action_set["id"] == "act-2"
+    assert state.action_set["picks"] == {}
+
+
 def test_c11_fold_is_pure_and_does_not_mutate_inputs() -> None:
     events = _events()
     snapshot = copy.deepcopy(events)

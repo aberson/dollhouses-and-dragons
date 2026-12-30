@@ -76,6 +76,20 @@ export interface NoticePayload {
   message: string;
 }
 
+// Play text limits and the action set's button count, hand-mirrored from src/dnd/api/play.py
+// PLAY_LIMITS (min_choices and max_choices come from src/dnd/game/events.py). tests/test_play.py
+// compares them. One `key: number,` per line.
+export const PLAY_LIMITS = {
+  title: 80,
+  name: 60,
+  detail: 500,
+  prompt: 200,
+  choice: 80,
+  outcome: 300,
+  min_choices: 2,
+  max_choices: 4,
+} as const;
+
 export type ViewMode = "per-child" | "party";
 export type Difficulty = "gentle" | "medium" | "tricky";
 
@@ -119,13 +133,57 @@ export interface Player {
   avatar_image_id: string | null;
 }
 
+export interface TitleDetail {
+  title: string;
+  detail: string;
+}
+
+export interface CastMember {
+  name: string;
+  detail: string;
+}
+
+// The action set on screen as the parent sees it (src/dnd/game/state.py _action_set_shown):
+// every seat's pick, by seat ("party" on a shared screen).
+export interface ParentActionSet {
+  id: string;
+  prompt: string;
+  choices: string[];
+  for_seat: string | null;
+  picks: Record<string, number>;
+}
+
 // The parts of the game state (section 3) the pages read so far.
 export interface GameState {
   status: SessionStatus;
   version: number;
   players: Player[];
-  scene: { title: string; detail: string };
-  activity: { title: string; detail: string };
+  scene: TitleDetail;
+  activity: TitleDetail;
+  npcs: CastMember[];
+  enemies: CastMember[];
+  action_set: ParentActionSet | null;
+}
+
+// POST /api/sessions/{sid}/state (src/dnd/api/play.py StateBody).
+export type StateOp =
+  | "set_scene"
+  | "set_activity"
+  | "add_npc"
+  | "remove_npc"
+  | "add_enemy"
+  | "remove_enemy";
+
+export interface StateOpBody {
+  op: StateOp;
+  title?: string;
+  name?: string;
+  detail?: string;
+}
+
+// State-changing play routes answer with the last event's seq.
+export interface VersionResponse {
+  version: number;
 }
 
 export interface SavedCharacter {

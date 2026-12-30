@@ -19,6 +19,11 @@ STATUS_PLAYING: Final = "playing"
 STATUS_ENDED: Final = "ended"
 
 
+def action_set_id(seq: int) -> str:
+    """The id of the action set an ``action_set_shown`` event with this ``seq`` shows."""
+    return f"act-{seq}"
+
+
 def _empty_title_detail() -> dict[str, str]:
     return {"title": "", "detail": ""}
 
@@ -152,7 +157,7 @@ def _action_set_shown(state: GameState, event: Event) -> None:
     raw = event.data.get("choices")
     choices = [c for c in raw if isinstance(c, str)] if isinstance(raw, list) else []
     state.action_set = {
-        "id": f"act-{event.seq}",
+        "id": action_set_id(event.seq),
         "prompt": _text(event.data, "prompt"),
         "choices": choices,
         "for_seat": _opt_text(event.data, "for_seat"),

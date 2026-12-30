@@ -32,6 +32,11 @@ under the session lock, returns the events to append (or refuses), so a check su
 free seat" or "no other seat holds this character" cannot race another append. :meth:`Engine.append`
 is the one-event case.
 
+The writer checks each event's type against the one type list, a suggestion's kind against the
+kind list, and an ``action_set_shown`` event's shape (2 to 4 text choices, at most one player
+seat), whatever route or later suggestion approval produced it. :meth:`Engine.publish` sends the
+small parent feeds (for example ``picks``) for a session.
+
 ``session_started`` and ``session_ended`` also update ``session.json`` (status, ``started_at``,
 ``ended_at``). On load, ``session.json`` is reconciled with the log; the log wins.
 
@@ -53,7 +58,13 @@ from typing import Any, Final
 from dnd.clock import Clock, utc_now_iso
 from dnd.core.errors import InvalidEventError, SessionAlreadyOpenError, SessionEndedError
 from dnd.core.pubsub import PubSub
-from dnd.game.events import SUGGESTION_KINDS, Event, is_event_type
+from dnd.game.events import (
+    MAX_ACTION_CHOICES,
+    MIN_ACTION_CHOICES,
+    SUGGESTION_KINDS,
+    Event,
+    is_event_type,
+)
 from dnd.game.state import STATUS_ENDED, GameState, apply, fold
 from dnd.storage.campaigns import read_campaign
 from dnd.storage.eventlog import (
@@ -63,7 +74,7 @@ from dnd.storage.eventlog import (
     read_event_log,
     repair_tail,
 )
-from dnd.storage.paths import DataPaths, validate_campaign_id, validate_session_id
+from dnd.storage.paths import SEAT_RE, DataPaths, validate_campaign_id, validate_session_id
 from dnd.storage.sessions import (
     SessionOptions,
     create_session_files,
@@ -119,8 +130,28 @@ def validate_event_input(event_type: object, data: object) -> dict[str, Any]:
         suggestion = copied.get("suggestion")
         if not isinstance(suggestion, dict) or suggestion.get("kind") not in _SUGGESTION_KIND_SET:
             raise InvalidEventError("suggestion kind is not in the suggestion kind list")
+    if event_type == "action_set_shown":
+        _check_action_set(copied)
     assert isinstance(copied, dict)
     return copied
+
+
+def _check_action_set(data: dict[str, Any]) -> None:
+    """An action set has 2 to 4 non-empty text choices, a text prompt and at most one seat."""
+    choices = data.get("choices")
+    if (
+        not isinstance(choices, list)
+        or not MIN_ACTION_CHOICES <= len(choices) <= MAX_ACTION_CHOICES
+        or not all(isinstance(c, str) and c for c in choices)
+    ):
+        raise InvalidEventError(
+            f"an action set needs {MIN_ACTION_CHOICES} to {MAX_ACTION_CHOICES} text choices"
+        )
+    if not isinstance(data.get("prompt", ""), str):
+        raise InvalidEventError("an action set's prompt must be text")
+    for_seat = data.get("for_seat")
+    if for_seat is not None and not (isinstance(for_seat, str) and SEAT_RE.fullmatch(for_seat)):
+        raise InvalidEventError("an action set's for_seat must be a player seat")
 
 
 def session_record_changes(before: GameState, after: GameState, event: Event) -> dict[str, Any]:
@@ -365,6 +396,18 @@ class Engine:
             self.pubsub.revoke_session(key)
         envelope = build_envelope(Topic.session_state, {"version": event.seq})
         self.pubsub.publish(envelope, session=key)
+
+    def publish(
+        self, campaign_id: str, session_id: str, topic: Topic, payload: dict[str, Any]
+    ) -> None:
+        """Publish a small feed message about a session (on the loop; never blocks).
+
+        The topic's scopes decide who may receive it (``ws/topics.py``); ``session.state``
+        signals are sent by the writer itself and never through here.
+        """
+        if self.pubsub is None:
+            return
+        self.pubsub.publish(build_envelope(topic, payload), session=(campaign_id, session_id))
 
     async def _run_session_ended_hooks(self, key: SessionKey) -> None:
         for hook in list(self._session_ended_hooks):

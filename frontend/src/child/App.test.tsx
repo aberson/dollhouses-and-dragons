@@ -9,9 +9,13 @@ import { CHILD_TOKEN_STORAGE_KEY, TOKEN_HEADER, TOKEN_STORAGE_KEY } from "../sha
 import { installFakeWebSocket } from "../shared/fakeSocket.testutil";
 import type { FakeSocket } from "../shared/fakeSocket.testutil";
 import { apiError, callsTo, fakeServer, json } from "../shared/fakeServer.testutil";
-import type { ChildView } from "../shared/types";
+import type { ChildActionSet, ChildView } from "../shared/types";
+import { MAX_BACKOFF_MS } from "../shared/wsClient";
 import ChildApp from "./App";
+import { installFakeSpeech } from "./fakeSpeech.testutil";
+import type { FakeSpeech } from "./fakeSpeech.testutil";
 import { initials } from "./components/SeatHeader";
+import { _resetTtsStateForTests } from "./tts";
 
 const CHILD_TOKEN = "C".repeat(43);
 
@@ -34,16 +38,31 @@ function signal(version: number) {
   return { topic: "session.state", ts: "2026-12-29T18:00:00Z", payload: { version }, schema_version: 1 };
 }
 
+function buttons(overrides: Partial<ChildActionSet> = {}): ChildActionSet {
+  return {
+    id: "act-7",
+    prompt: "Which way?",
+    choices: ["Left", "Right"],
+    my_pick: null,
+    quick: false,
+    ...overrides,
+  };
+}
+
 let sockets: FakeSocket[];
+let speech: FakeSpeech;
 
 beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
   sockets = installFakeWebSocket(vi.stubGlobal);
+  _resetTtsStateForTests();
+  speech = installFakeSpeech(vi.stubGlobal);
 });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -176,24 +195,241 @@ describe("ChildApp", () => {
     const calls = fakeServer({ "GET /api/child/view": () => json(200, view) });
     render(<ChildApp />);
     await screen.findByTestId("seat-header");
-    view = childView();
     act(() => {
       sockets[0]!.triggerOpen();
       sockets[0]!.triggerMessage({ type: "ready" });
-      sockets[0]!.triggerMessage(signal(4));
     });
+    await waitFor(() => expect(callsTo(calls, "GET", "/api/child/view")).toHaveLength(2));
+    view = childView();
+    act(() => sockets[0]!.triggerMessage(signal(4)));
     await waitFor(() => expect(screen.getByTestId("seat-name").textContent).toBe("Captain Pebble"));
-    const afterSignal = callsTo(calls, "GET", "/api/child/view").length;
-    expect(afterSignal).toBe(2);
+    expect(callsTo(calls, "GET", "/api/child/view")).toHaveLength(3);
 
+    // The socket drops; the reconnect waits for its backoff (fake timers, no real waiting).
     view = childView({ me: { seat: "p1", name: "Lady Fizz", avatar_url: null } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     act(() => sockets[0]!.triggerClose(1006));
-    await waitFor(() => expect(sockets.length).toBe(2), { timeout: 3000 });
+    expect(sockets).toHaveLength(1);
+    act(() => {
+      vi.advanceTimersByTime(MAX_BACKOFF_MS);
+    });
+    expect(sockets).toHaveLength(2);
+    vi.useRealTimers();
     act(() => {
       sockets[1]!.triggerOpen();
       sockets[1]!.triggerMessage({ type: "ready" });
     });
     await waitFor(() => expect(screen.getByTestId("seat-name").textContent).toBe("Lady Fizz"));
+  });
+
+  it("re-reads its view when its socket is first accepted, so an early change is not missed", async () => {
+    window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+    let view = childView({ me: { seat: "p1", name: null, avatar_url: null } });
+    fakeServer({ "GET /api/child/view": () => json(200, view) });
+    render(<ChildApp />);
+    await screen.findByTestId("seat-header");
+    // A character is set after the first fetch but before the socket is ready: its signal went
+    // to nobody. The first ready alone must bring it in.
+    view = childView();
+    act(() => {
+      sockets[0]!.triggerOpen();
+      sockets[0]!.triggerMessage({ type: "ready" });
+    });
+    await waitFor(() => expect(screen.getByTestId("seat-name").textContent).toBe("Captain Pebble"));
+  });
+
+  it("shows the scene title in the main area until a picture exists", async () => {
+    window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+    let view = childView({ status: "playing", scene_title: "Mossy Glade" });
+    const calls = fakeServer({ "GET /api/child/view": () => json(200, view) });
+    render(<ChildApp />);
+    expect((await screen.findByTestId("scene-title")).textContent).toBe("Mossy Glade");
+    expect(screen.getByTestId("child-main").textContent).toBe("Mossy Glade");
+    view = childView({
+      status: "playing",
+      scene_title: "Mossy Glade",
+      main_image_url: "/api/files/adventure-1/session-001/img-0123456789ab.jpg",
+    });
+    act(() => {
+      sockets[0]!.triggerOpen();
+      sockets[0]!.triggerMessage({ type: "ready" });
+    });
+    await waitFor(() => expect(callsTo(calls, "GET", "/api/child/view")).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByTestId("scene-title")).toBeNull());
+  });
+
+  it("one tap on a choice picks it without speaking; its ? button speaks it and does not pick", async () => {
+    window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+    let view = childView({ status: "playing", action_set: buttons() });
+    const calls = fakeServer({
+      "GET /api/child/view": () => json(200, view),
+      "POST /api/child/pick": (call) => {
+        const body = call.body as { choice_index: number };
+        view = childView({ status: "playing", action_set: buttons({ my_pick: body.choice_index }) });
+        return json(200, { version: 9 });
+      },
+    });
+    const user = userEvent.setup();
+    render(<ChildApp />);
+    expect((await screen.findByTestId("action-prompt")).textContent).toBe("Which way?");
+    expect(screen.getByTestId("choice-0").textContent).toBe("Left");
+    expect(screen.getByTestId("choice-1").textContent).toBe("Right");
+
+    // One tap on "Right" picks it: one request, nothing spoken.
+    await user.click(screen.getByTestId("choice-1"));
+    expect(callsTo(calls, "POST", "/api/child/pick").map((c) => c.body)).toEqual([
+      { action_set_id: "act-7", choice_index: 1 },
+    ]);
+    expect(speech.spoken()).toEqual([]);
+    expect(callsTo(calls, "POST", "/api/child/pick")[0]!.headers.get(TOKEN_HEADER)).toBe(
+      CHILD_TOKEN,
+    );
+    // The view is re-read and shows the device's own pick.
+    await waitFor(() =>
+      expect(screen.getByTestId("choice-1").getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(screen.getByTestId("choice-0").getAttribute("aria-pressed")).toBe("false");
+
+    // The "?" beside "Left" reads it aloud and does not pick.
+    await user.click(screen.getByTestId("choice-read-0"));
+    expect(speech.spoken()).toEqual(["Left"]);
+    expect(screen.getByTestId("choice-read-0").getAttribute("aria-label")).toBe(
+      "Read choice: Left",
+    );
+    expect(callsTo(calls, "POST", "/api/child/pick")).toHaveLength(1);
+    expect(screen.getByTestId("choice-1").getAttribute("aria-pressed")).toBe("true");
+
+    // A tap on another choice changes the pick.
+    await user.click(screen.getByTestId("choice-0"));
+    expect(callsTo(calls, "POST", "/api/child/pick").map((c) => c.body)).toEqual([
+      { action_set_id: "act-7", choice_index: 1 },
+      { action_set_id: "act-7", choice_index: 0 },
+    ]);
+    expect(speech.spoken()).toEqual(["Left"]);
+  });
+
+  it("a ? tap stops a read still playing before it speaks", async () => {
+    window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+    fakeServer({
+      "GET /api/child/view": () => json(200, childView({ status: "playing", action_set: buttons() })),
+    });
+    const user = userEvent.setup();
+    render(<ChildApp />);
+    await user.click(await screen.findByTestId("choice-read-0"));
+    expect(speech.spoken()).toEqual(["Left"]);
+    // "Left" is still being read when "?" beside "Right" is tapped: it is stopped first.
+    speech.synth.speaking = true;
+    await user.click(screen.getByTestId("choice-read-1"));
+    expect(speech.spoken()).toEqual(["Left", "Right"]);
+    expect(speech.synth.cancel).toHaveBeenCalledTimes(1);
+    expect(speech.synth.cancel.mock.invocationCallOrder[0]).toBeLessThan(
+      speech.synth.speak.mock.invocationCallOrder[1]!,
+    );
+  });
+
+  it("speech stops when the buttons change, are resolved, or the device unpairs", async () => {
+    window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+    let view = childView({ status: "playing", action_set: buttons() });
+    fakeServer({ "GET /api/child/view": () => json(200, view) });
+    const user = userEvent.setup();
+    render(<ChildApp />);
+    await user.click(await screen.findByTestId("choice-read-0"));
+    speech.synth.speaking = true;
+    expect(speech.synth.cancel).toHaveBeenCalledTimes(0);
+    act(() => sockets[0]!.triggerOpen());
+
+    // The parent shows another set.
+    view = childView({
+      status: "playing",
+      action_set: buttons({ id: "act-8", choices: ["Up", "Down"] }),
+    });
+    act(() => sockets[0]!.triggerMessage(signal(4)));
+    await waitFor(() => expect(screen.getByTestId("choice-0").textContent).toBe("Up"));
+    expect(speech.synth.cancel).toHaveBeenCalledTimes(1);
+
+    // The parent resolves it.
+    view = childView({ status: "playing", action_set: null });
+    act(() => sockets[0]!.triggerMessage(signal(5)));
+    await waitFor(() => expect(screen.queryByTestId("action-buttons")).toBeNull());
+    expect(speech.synth.cancel).toHaveBeenCalledTimes(2);
+
+    // Buttons again, then the session ends and the device unpairs.
+    view = childView({ status: "playing", action_set: buttons({ id: "act-9" }) });
+    act(() => sockets[0]!.triggerMessage(signal(6)));
+    await screen.findByTestId("action-buttons");
+    act(() => sockets[0]!.triggerClose(1008));
+    expect(await screen.findByTestId("pair-screen")).toBeTruthy();
+    expect(speech.synth.cancel).toHaveBeenCalledTimes(3);
+  });
+
+  it("a double tap sends one pick", async () => {
+    window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+    let release: () => void = () => undefined;
+    const calls = fakeServer({
+      "GET /api/child/view": () => json(200, childView({ status: "playing", action_set: buttons() })),
+    });
+    // Hold the pick response open so both taps land while the first is in flight.
+    const fetchFake = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+      if (input === "/api/child/pick") {
+        void fetchFake(input, init);
+        return new Promise<Response>((resolve) => {
+          release = () => resolve(json(200, { version: 9 }));
+        });
+      }
+      return fetchFake(input, init);
+    });
+    render(<ChildApp />);
+    const choice = await screen.findByTestId("choice-0");
+    act(() => {
+      choice.click();
+      choice.click();
+    });
+    expect(callsTo(calls, "POST", "/api/child/pick")).toHaveLength(1);
+    expect((screen.getByTestId("choice-1") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => release());
+    await waitFor(() => expect((screen.getByTestId("choice-1") as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("a refused pick shows retry; buttons that changed meanwhile are re-read without an error", async () => {
+    window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+    let view = childView({ status: "playing", action_set: buttons() });
+    let refusal = apiError(500, "internal_error");
+    const calls = fakeServer({
+      "GET /api/child/view": () => json(200, view),
+      "POST /api/child/pick": () => refusal,
+    });
+    const user = userEvent.setup();
+    render(<ChildApp />);
+    await user.click(await screen.findByTestId("choice-0"));
+    expect((await screen.findByTestId("choice-error-0")).textContent).toBe("retry?");
+    expect((screen.getByTestId("choice-0") as HTMLButtonElement).disabled).toBe(false);
+
+    // The parent resolved the set meanwhile: the pick is refused and the buttons go away.
+    refusal = apiError(409, "action_set_not_current");
+    view = childView({ status: "playing", action_set: null });
+    const before = callsTo(calls, "GET", "/api/child/view").length;
+    await user.click(screen.getByTestId("choice-1"));
+    await waitFor(() => expect(screen.queryByTestId("action-buttons")).toBeNull());
+    expect(callsTo(calls, "GET", "/api/child/view").length).toBe(before + 1);
+    expect(screen.queryByTestId("choice-error-1")).toBeNull();
+  });
+
+  it("keeps the screen awake while paired and lets go when unpaired", async () => {
+    window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+    const sentinel = { released: false, release: vi.fn(async () => undefined), addEventListener: vi.fn() };
+    const request = vi.fn(async () => sentinel);
+    vi.stubGlobal("navigator", { ...window.navigator, wakeLock: { request } });
+    fakeServer({ "GET /api/child/view": () => json(200, childView()) });
+    render(<ChildApp />);
+    await screen.findByTestId("seat-header");
+    await waitFor(() => expect(request).toHaveBeenCalledWith("screen"));
+    act(() => {
+      sockets[0]!.triggerOpen();
+      sockets[0]!.triggerClose(1008);
+    });
+    expect(await screen.findByTestId("pair-screen")).toBeTruthy();
+    await waitFor(() => expect(sentinel.release).toHaveBeenCalledTimes(1));
   });
 
   it("goes back to pairing when the session ends (close 1008) and clears the token", async () => {
