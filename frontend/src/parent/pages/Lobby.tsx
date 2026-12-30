@@ -4,6 +4,7 @@
 // Every change re-reads the parent view (onChanged); the session.state signal does the same for
 // changes made elsewhere.
 
+import { PregenerateBox } from "../components/PregenerateBox";
 import { useState } from "react";
 import type { FormEvent, JSX } from "react";
 
@@ -87,6 +88,7 @@ export function Lobby(props: LobbyProps): JSX.Element {
       <h1 style={{ fontSize: 24 }}>
         Lobby: {campaign.name}, {session.name}
       </h1>
+      <PregenerateBox api={api} campaignId={campaign.id} sessionId={session.id} pending={state.pending_images} onChanged={onChanged} />
       <p data-testid="lobby-summary">
         {options.players} {options.players === 1 ? "player" : "players"},{" "}
         {options.view_mode === "party" ? "one shared screen" : "one device per child"}, whisper{" "}

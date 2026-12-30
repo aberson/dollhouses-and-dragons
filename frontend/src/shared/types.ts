@@ -21,6 +21,7 @@ export const EVENT_TYPES = [
   "image_ready",
   "image_failed",
   "image_approved",
+  "shelf_image_shown",
   "image_rejected",
   "encounter_started",
   "turn_advanced",
@@ -158,9 +159,17 @@ export interface ParentActionSet {
 }
 
 // A picture waiting for the parent's approval (src/dnd/game/state.py _image_ready).
+export interface ShelfPicture {
+  shelf_id: string;
+  title: string;
+  url: string;
+  created_at: string;
+}
+
 export interface PendingImage {
+  title?: string;
   image_id: string;
-  purpose: "scene" | "avatar";
+  purpose: "scene" | "avatar" | "shelf";
   seat: string | null;
 }
 

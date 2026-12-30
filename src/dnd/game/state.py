@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from dnd.game.events import EVENT_TYPES, Event
+from dnd.storage.paths import IMAGE_ID_RE
 
 STATUS_LOBBY: Final = "lobby"
 STATUS_PLAYING: Final = "playing"
@@ -41,6 +42,7 @@ class GameState:
     npcs: list[dict[str, str]] = field(default_factory=list)
     enemies: list[dict[str, str]] = field(default_factory=list)
     main_image_id: str | None = None
+    main_from_shelf: bool = False
     pending_images: list[dict[str, Any]] = field(default_factory=list)
     action_set: dict[str, Any] | None = None
     encounter: dict[str, Any] | None = None
@@ -54,6 +56,9 @@ class GameState:
     # Every picture approved in this session (fold-internal): such a file is never deleted by a
     # later reject, and a new result with the same content is not offered again.
     approved_images: list[str] = field(default_factory=list)
+    # Derived shelf metadata lets recovery finish an interrupted approval copy.
+    pending_scene_titles: dict[str, str] = field(default_factory=dict)
+    shelf_entries: dict[str, tuple[str, str]] = field(default_factory=dict)
     # Every picture rejected in this session (fold-internal): its file is deleted, so a later
     # result with the same content is refused rather than offered with no file behind it.
     rejected_images: list[str] = field(default_factory=list)
@@ -295,7 +300,10 @@ def _image_requested(state: GameState, event: Event) -> None:
         "seat": _opt_text(event.data, "seat"),
     }
     if state.jobs[job_id]["purpose"] == "scene":
+        state.jobs[job_id]["scene_title"] = state.scene["title"] or "Scene picture"
         state.last_picture_subject = copy.deepcopy(state.picture_subject())
+    elif state.jobs[job_id]["purpose"] == "shelf":
+        state.jobs[job_id]["title"] = _text(event.data, "title")
     elif state.jobs[job_id]["purpose"] == "avatar":
         player = _find_player(state, _text(event.data, "seat"))
         if player is not None:
@@ -318,10 +326,17 @@ def _image_ready(state: GameState, event: Event) -> None:
     image_id = _text(event.data, "image_id")
     if meta is None or not image_id:
         return
+    if "scene_title" in meta:
+        state.pending_scene_titles[image_id] = meta["scene_title"]
     if meta.get("character_id"):
         state.avatar_characters[image_id] = meta["character_id"]
     state.pending_images.append(
-        {"image_id": image_id, "purpose": meta["purpose"], "seat": meta["seat"]}
+        {
+            "image_id": image_id,
+            "purpose": meta["purpose"],
+            "seat": meta["seat"],
+            **({"title": meta["title"]} if "title" in meta else {}),
+        }
     )
 
 
@@ -349,13 +364,29 @@ def _image_approved(state: GameState, event: Event) -> None:
         return
     if image_id not in state.approved_images:
         state.approved_images.append(image_id)
+    if pending["purpose"] in ("scene", "shelf"):
+        title = (
+            state.pending_scene_titles.pop(image_id, None)
+            or pending.get("title")
+            or "Scene picture"
+        )
+        state.shelf_entries[image_id] = (title, event.ts)
     if pending["purpose"] == "scene":
         state.main_image_id = image_id
+        state.main_from_shelf = False
+
+
+def _shelf_image_shown(state: GameState, event: Event) -> None:
+    image = _text(event.data, "shelf_id")
+    if IMAGE_ID_RE.fullmatch(image) and state.status == STATUS_PLAYING:
+        state.main_image_id = image
+        state.main_from_shelf = True
 
 
 def _image_rejected(state: GameState, event: Event) -> None:
     image_id = _text(event.data, "image_id")
     pending = _take_pending(state, image_id)
+    state.pending_scene_titles.pop(image_id, None)
     if pending is not None and image_id not in state.rejected_images:
         state.rejected_images.append(image_id)
 
@@ -386,6 +417,7 @@ HANDLERS: Final[dict[str, _Handler]] = {
     "image_ready": _image_ready,
     "image_failed": _image_failed,
     "image_approved": _image_approved,
+    "shelf_image_shown": _shelf_image_shown,
     "image_rejected": _image_rejected,
     "encounter_started": _encounter_started,
     "turn_advanced": _turn_advanced,

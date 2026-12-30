@@ -10,7 +10,7 @@ parent-entered data, through the game state the fold keeps from them:
 * a seat's ``name`` - ``character_set`` (typed by the parent, or a suggestion the parent approved);
 * ``avatar_url`` - ``avatar_approved`` only;
 * ``scene_title`` - ``scene_set`` (set by the parent, or an approved scene suggestion);
-* ``main_image_url`` - ``image_approved`` of a scene picture only;
+* ``main_image_url`` - a scene from ``image_approved`` or a parent-selected ``shelf_image_shown``;
 * ``action_set`` - ``action_set_shown`` (shown by the parent), with only this device's own pick;
 * ``turn`` - the current participant's approved character name or parent-selected enemy name,
   and whether the current seat matches the device.
@@ -133,6 +133,13 @@ def build_child_view(
         if player is not None:
             me = _child_seat(campaign_id, session_id, player)
     main_image_id = state.main_image_id
+    main_url = None
+    if main_image_id:
+        main_url = (
+            f"/api/files/{campaign_id}/shelf/{main_image_id}"
+            if state.main_from_shelf
+            else image_url(campaign_id, session_id, main_image_id)
+        )
     return {
         "status": state.status,
         "version": state.version,
@@ -140,9 +147,7 @@ def build_child_view(
         "me": me,
         "party": party,
         "scene_title": state.scene.get("title", ""),
-        "main_image_url": (
-            image_url(campaign_id, session_id, main_image_id) if main_image_id else None
-        ),
+        "main_image_url": main_url,
         "action_set": _child_action_set(state, view_mode, seat),
         "turn": current_turn(state, seat),
     }

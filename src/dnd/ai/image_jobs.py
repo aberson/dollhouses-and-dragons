@@ -7,11 +7,10 @@ open (409 ``image_queue_full`` otherwise), builds the prompt (``ai/prompts.py``)
 ``image_requested {job_id, purpose: "scene", prompt}``. The ``job_id`` is ``job-<seq>``, the seq
 of that very event. The request returns at once; the job runs as an asyncio task.
 
-At most :data:`dnd.config.IMAGE_JOB_CONCURRENCY` jobs run at once (a semaphore); the rest wait
-in order. A running job's blocking work runs in a worker thread: make a fresh, empty job folder
-under the work folder, call the provider, check and store the picture
-(:func:`dnd.storage.images.store_picture`), and remove the job folder with its contents by exact
-paths. The worker thread never touches the engine: it hands its result back to the job's
+At most :data:`dnd.config.IMAGE_JOB_CONCURRENCY` jobs run at once. Live pictures run before
+waiting shelf jobs. Both groups keep request order. A worker creates a fresh job folder, calls
+the provider, checks and stores the picture (:func:`dnd.storage.images.store_picture`), then
+removes the job folder. The worker never touches the engine: it hands its result to the job's
 coroutine on the event loop, which appends the result through the engine:
 
 * ``image_ready {job_id, image_id}``, then ``images.pending`` is published;
@@ -53,7 +52,7 @@ import secrets
 import stat
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -282,6 +281,7 @@ class _Job:
     session_id: str
     job_id: str
     prompt: str
+    shelf: bool = False
     avatar: bool = False
     reference: bytes | None = None
     cancel: threading.Event = field(default_factory=threading.Event)
@@ -323,21 +323,36 @@ class ImageJobQueue:
         self.max_edge = max_edge
         self.shutdown_grace_s = shutdown_grace_s
         self._concurrency = concurrency
-        # Made on first use, per event loop (a test may run the same app on a second loop).
-        self._semaphore: asyncio.Semaphore | None = None
-        self._semaphore_loop: asyncio.AbstractEventLoop | None = None
+        self._capacity = asyncio.Condition()
+        self._running = 0
+        self._waiting: list[_Job] = []
         self._jobs: dict[tuple[str, str, str], _Job] = {}
         self._stopping = False
         self.timer_clock: Callable[[], float] = time.monotonic
         self._timer_key: SessionKey | None = None
         self._last_tick = 0.0
 
-    def _slots(self) -> asyncio.Semaphore:
-        loop = asyncio.get_running_loop()
-        if self._semaphore is None or self._semaphore_loop is not loop:
-            self._semaphore = asyncio.Semaphore(self._concurrency)
-            self._semaphore_loop = loop
-        return self._semaphore
+    @contextlib.asynccontextmanager
+    async def _slot(self, job: _Job) -> AsyncIterator[None]:
+        async with self._capacity:
+            self._waiting.append(job)
+            try:
+                await self._capacity.wait_for(
+                    lambda: (
+                        self._running < self._concurrency
+                        and min(self._waiting, key=lambda waiting: waiting.shelf) is job
+                    )
+                )
+                self._running += 1
+            finally:
+                self._waiting.remove(job)
+                self._capacity.notify_all()
+        try:
+            yield
+        finally:
+            async with self._capacity:
+                self._running -= 1
+                self._capacity.notify_all()
 
     @property
     def active_jobs(self) -> int:
@@ -426,6 +441,34 @@ class ImageJobQueue:
             await self._delete_if_unreferenced(key, redo)
         return result
 
+    async def request_shelf(self, cid: str, sid: str, titles: list[str]) -> list[str]:
+        if self._stopping:
+            raise AppError("the server is stopping", code="server_stopping", status=503)
+
+        def decide(state: GameState) -> Sequence[tuple[str, object]]:
+            if len(state.open_jobs) + len(titles) > self.max_open:
+                raise ImageQueueFullError("Wait for a picture to finish")
+            return [
+                (
+                    "image_requested",
+                    {
+                        "purpose": "shelf",
+                        "title": title,
+                        "prompt": scene_picture_prompt(
+                            GameState(scene={"title": title, "detail": ""})
+                        ),
+                        "job_id": job_id_for(state.version + offset),
+                    },
+                )
+                for offset, title in enumerate(titles, 1)
+            ]
+
+        def launch(event: Event) -> None:
+            self._start_job(cid, sid, event)
+
+        events = await self.engine.transact(cid, sid, decide, after_append=launch)
+        return [event.data["job_id"] for event in events]
+
     async def request_scene(self, campaign_id: str, session_id: str) -> Event:
         """Append ``image_requested`` for a scene picture and start its job in the background."""
         if self._stopping:
@@ -452,6 +495,7 @@ class ImageJobQueue:
             job_id,
             event.data["prompt"],
             avatar=event.data["purpose"] == "avatar",
+            shelf=event.data["purpose"] == "shelf",
             reference=reference,
         )
         self._jobs[(campaign_id, session_id, job_id)] = job
@@ -543,7 +587,7 @@ class ImageJobQueue:
         image_id: str | None = None
         reason: str | None = None
         try:
-            async with self._slots():
+            async with self._slot(job):
                 if self._stopping or job.cancel.is_set():
                     reason = REASON_SHUTDOWN
                 else:

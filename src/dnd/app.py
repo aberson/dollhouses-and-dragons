@@ -30,6 +30,7 @@ from dnd.api import play as play_api
 from dnd.api import players as players_api
 from dnd.api import sessions as sessions_api
 from dnd.api import settings as settings_api
+from dnd.api import shelf as shelf_api
 from dnd.api.host_guard import (
     HostAllowListMiddleware,
     allowed_hosts,
@@ -321,6 +322,7 @@ def create_app(
     app.include_router(child_api.router)
     app.include_router(images_api.router)
     app.include_router(files_api.router)
+    app.include_router(shelf_api.router)
     app.include_router(ws_server.build_router())
     add_frontend_routes(app, settings.frontend_dist)
     # Runs before every route, the WebSocket and the frontend pages: DNS-rebinding defense.

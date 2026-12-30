@@ -57,7 +57,12 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from dnd.clock import Clock, utc_now_iso
-from dnd.core.errors import InvalidEventError, SessionAlreadyOpenError, SessionEndedError
+from dnd.core.errors import (
+    EventLogCorruptError,
+    InvalidEventError,
+    SessionAlreadyOpenError,
+    SessionEndedError,
+)
 from dnd.core.pubsub import PubSub
 from dnd.game.events import (
     MAX_ACTION_CHOICES,
@@ -68,7 +73,7 @@ from dnd.game.events import (
 )
 from dnd.game.state import STATUS_ENDED, GameState, apply, fold
 from dnd.storage.atomic import read_json, write_json_atomic
-from dnd.storage.campaigns import read_campaign, returning_avatar
+from dnd.storage.campaigns import list_campaign_ids, read_campaign, returning_avatar
 from dnd.storage.eventlog import (
     EventLogLoad,
     SkippedLine,
@@ -87,9 +92,11 @@ from dnd.storage.sessions import (
     SessionOptions,
     create_session_files,
     find_open_sessions,
+    list_session_ids,
     read_session,
     update_session_record,
 )
+from dnd.storage.shelf import save_picture
 from dnd.ws.envelope import build_envelope
 from dnd.ws.topics import Topic
 
@@ -259,6 +266,12 @@ class Engine:
     def _reconcile_record(self, key: SessionKey, load: EventLogLoad, state: GameState) -> None:
         if update_session_record(self.paths, *key, lifecycle_from_log(load.events, state)):
             log.warning("session.json of %s/%s did not match its event log; fixed", *key)
+        self._restore_shelf(key, state)
+
+    def _restore_shelf(self, key: SessionKey, state: GameState) -> None:
+        for image, (title, created_at) in state.shelf_entries.items():
+            if IMAGE_ID_RE.fullmatch(image):
+                save_picture(self.paths, *key, image, title, created_at)
 
     def _load(self, key: SessionKey) -> SessionHandle:
         """First load of a session: repair, reconcile ``session.json``, restart recovery."""
@@ -288,7 +301,7 @@ class Engine:
                     "image_failed", {"job_id": job_id, "reason": RESTART_REASON}
                 )
                 event, new_state, changes = self._prepare(handle, "image_failed", data)
-                self._persist(key, event, changes)
+                self._persist(key, event, changes, new_state)
                 self._commit(handle, event, new_state)
                 handle.recovered_jobs.append(job_id)
         keep_refs = set(handle.state.avatar_references.values())
@@ -401,7 +414,9 @@ class Engine:
         new_state = apply(handle.state, event)
         return event, new_state, session_record_changes(handle.state, new_state, event)
 
-    def _persist(self, key: SessionKey, event: Event, changes: dict[str, Any]) -> None:
+    def _persist(
+        self, key: SessionKey, event: Event, changes: dict[str, Any], new_state: GameState
+    ) -> None:
         """Write the event line, then the ``session.json`` fields it changes (blocking I/O)."""
         if event.type == "session_ended":
             with self.pairing_lock:
@@ -411,6 +426,11 @@ class Engine:
                 update_session_record(self.paths, *key, changes)
             return
         append_event(self.paths.events_file(*key), event)
+        if event.type == "image_approved":
+            image = event.data.get("image_id", "")
+            entry = new_state.shelf_entries.get(image)
+            if entry and IMAGE_ID_RE.fullmatch(image):
+                save_picture(self.paths, *key, image, *entry)
         if event.type == "avatar_approved":
             player = next(
                 (
@@ -489,7 +509,9 @@ class Engine:
         """Write one validated event, commit and signal it. The caller holds the session lock."""
         key = handle.key
         event, new_state, changes = self._prepare(handle, event_type, clean)
-        write = asyncio.ensure_future(asyncio.to_thread(self._persist, key, event, changes))
+        write = asyncio.ensure_future(
+            asyncio.to_thread(self._persist, key, event, changes, new_state)
+        )
         cancelled = False
         # Never release the lock while the worker thread may still be writing.
         while not write.done():
@@ -527,6 +549,7 @@ class Engine:
         decide: Decision,
         *,
         prepare_end: Callable[[GameState], None] | None = None,
+        after_append: Callable[[Event], None] | None = None,
     ) -> list[Event]:
         """Decide on the current state and append the decided events, all under the session lock.
 
@@ -536,7 +559,8 @@ class Engine:
         and the writes (so, for example, two players added at once get different seats). A
         repeat End returns no events. Other writes to an ended session are refused.
         End preparation runs under this same lock. Each event is written, folded and
-        signalled in turn.
+        signalled in turn. The optional callback runs for each durable planned event, so its
+        background work can start even if a later append fails.
         """
         key = (validate_campaign_id(campaign_id), validate_session_id(session_id))
         async with self._lock_for(key):
@@ -557,7 +581,10 @@ class Engine:
                 await _finish_in_thread(prepare_end, handle.state)
             events = []
             for event_type, clean in planned:
-                events.append(await self._write_locked(handle, event_type, clean))
+                event = await self._write_locked(handle, event_type, clean)
+                events.append(event)
+                if after_append is not None:
+                    after_append(event)
                 if event_type == "character_set" and clean.get("character_id"):
                     player = next(
                         (p for p in handle.state.players if p["seat"] == clean.get("seat")), None
@@ -616,5 +643,14 @@ class Engine:
         return open_sessions[0] if open_sessions else None
 
     def recover_open_sessions(self) -> list[SessionKey]:
-        """Load every open session at startup so restart recovery runs before any request."""
-        return self.open_sessions()
+        """Recover open sessions and add approved pictures from earlier closed sessions."""
+        opened = self.open_sessions()
+        for cid in list_campaign_ids(self.paths):
+            for sid in list_session_ids(self.paths, cid):
+                key = (cid, sid)
+                if key not in opened:
+                    try:
+                        self._restore_shelf(key, self.rebuild_state(*key))
+                    except EventLogCorruptError:
+                        log.warning("could not restore shelf pictures from %s/%s", *key)
+        return opened

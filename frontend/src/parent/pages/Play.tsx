@@ -5,6 +5,8 @@
 // the parent view (onChanged); the session.state signal does the same for changes made elsewhere,
 // such as a child's pick or a finished picture.
 
+import { PregenerateBox } from "../components/PregenerateBox";
+import { ShelfStrip } from "../components/ShelfStrip";
 import type { JSX } from "react";
 
 import type { ApiClient } from "../../shared/api";
@@ -66,11 +68,13 @@ export function Play(props: PlayProps): JSX.Element {
           onChanged={onChanged}
         />
         <div>
+          <ShelfStrip api={api} campaignId={campaign.id} sessionId={session.id} sceneTitle={state.scene.title} version={state.version} onChanged={onChanged} />
+          <PregenerateBox api={api} campaignId={campaign.id} sessionId={session.id} pending={state.pending_images} onChanged={onChanged} />
           <PendingPictures
             api={api}
             campaignId={campaign.id}
             sessionId={session.id}
-            pending={state.pending_images}
+            pending={state.pending_images.filter((image) => image.purpose !== "shelf")}
             openJobs={state.open_jobs.length}
             mainImageId={state.main_image_id}
             onChanged={onChanged}

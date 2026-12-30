@@ -58,15 +58,18 @@ def image_id_param(image_id: str) -> str:
 ImageId = Annotated[str, Depends(image_id_param)]
 
 
-def _require_pending(state: GameState, image_id: str) -> None:
-    if not any(p.get("image_id") == image_id for p in state.pending_images):
-        raise ImageNotPendingError(f"{image_id} is not waiting for approval")
+def _require_pending(state: GameState, image_id: str, *, shelf: bool) -> dict[str, Any]:
+    for pending in state.pending_images:
+        if pending["image_id"] == image_id and (pending["purpose"] == "shelf") == shelf:
+            return pending
+    raise ImageNotPendingError(f"{image_id} is not waiting for this approval")
 
 
-def decide_approve(state: GameState, image_id: str) -> Sequence[tuple[str, object]]:
-    _require_pending(state, image_id)
+def decide_approve(
+    state: GameState, image_id: str, *, shelf: bool = False
+) -> Sequence[tuple[str, object]]:
+    pending = _require_pending(state, image_id, shelf=shelf)
     events: list[tuple[str, object]] = [("image_approved", {"image_id": image_id})]
-    pending = next(p for p in state.pending_images if p["image_id"] == image_id)
     if pending["purpose"] == "avatar":
         seat = pending["seat"]
         player = find_player(state, seat)
@@ -86,9 +89,9 @@ def decide_approve(state: GameState, image_id: str) -> Sequence[tuple[str, objec
 
 
 def decide_reject(
-    state: GameState, image_id: str, delete: dict[str, bool]
+    state: GameState, image_id: str, delete: dict[str, bool], *, shelf: bool = False
 ) -> Sequence[tuple[str, object]]:
-    _require_pending(state, image_id)
+    _require_pending(state, image_id, shelf=shelf)
     delete["file"] = image_id not in state.approved_images and image_id != state.main_image_id
     return [("image_rejected", {"image_id": image_id})]
 

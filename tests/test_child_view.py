@@ -56,6 +56,7 @@ CHILD_SOURCES = frozenset(
         "turn_advanced",
         "encounter_ended",
         "image_approved",
+        "shelf_image_shown",
         "session_ended",
     }
 )

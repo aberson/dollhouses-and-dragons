@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TOKEN_HEADER, TOKEN_STORAGE_KEY } from "../../shared/api";
 import { installFakeWebSocket } from "../../shared/fakeSocket.testutil";
 import type { FakeSocket } from "../../shared/fakeSocket.testutil";
-import { apiError, callsTo, fakeServer, json } from "../../shared/fakeServer.testutil";
+import { apiError, callsTo, fakeObjectUrls, fakeServer, json, picture } from "../../shared/fakeServer.testutil";
 import type { Call, Route } from "../../shared/fakeServer.testutil";
 import type { ParentActionSet, ParentView, Player, SessionOptions } from "../../shared/types";
 import { MAX_BACKOFF_MS } from "../../shared/wsClient";
@@ -848,4 +848,97 @@ it.each([
   await userEvent.type(screen.getByTestId("action-choice-1"), "Hop");
   await userEvent.click(screen.getByTestId("show-action-set"));
   expect(bodies(calls, "POST", actions)).toEqual([expected]);
+});
+
+it.each(["lobby", "playing"] as const)("prepares and reviews shelf pictures while %s", async (status) => {
+  const view = makeView();
+  view.state.status = status;
+  const shelf = "/api/campaigns/adventure-1/shelf";
+  const file = "/api/files/adventure-1/session-001/";
+  const first = "img-aaaaaaaaaaaa.jpg";
+  const second = "img-bbbbbbbbbbbb.jpg";
+  view.state.pending_images = [
+    { image_id: first, purpose: "shelf", title: "Vimble", seat: null },
+    { image_id: second, purpose: "shelf", title: "Pevrin", seat: null },
+    { image_id: "img-cccccccccccc.jpg", purpose: "scene", seat: null },
+  ];
+  const urls = fakeObjectUrls();
+  try {
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, view),
+      ["GET " + shelf]: () => json(200, []),
+      ["GET " + file + first]: () => picture(),
+      ["GET " + file + second]: () => picture(),
+      ["POST " + shelf + "/pregenerate"]: () => json(202, { job_ids: ["job-1", "job-2"] }),
+      ["POST " + shelf + "/" + first + "/approve"]: () => json(200, { ok: true }),
+      ["POST " + shelf + "/" + second + "/reject"]: () => json(200, { ok: true }),
+    }));
+    render(<ParentApp />);
+    const panel = within(await screen.findByRole("region", { name: "Prepare shelf pictures" }));
+    expect(panel.getAllByRole("button")).toHaveLength(5);
+    const input = panel.getByRole<HTMLTextAreaElement>("textbox");
+    const generate = panel.getByRole<HTMLButtonElement>("button", { name: "Generate pictures" });
+    expect(generate.disabled).toBe(true);
+    await userEvent.click(input);
+    await userEvent.paste(Array(13).fill("Miv").join("\n"));
+    expect(generate.disabled).toBe(true);
+    await userEvent.clear(input);
+    await userEvent.paste("  Nuvrel \n\nRilvor ");
+    await userEvent.click(generate);
+    expect(bodies(calls, "POST", shelf + "/pregenerate")).toEqual([{ titles: ["Nuvrel", "Rilvor"] }]);
+    expect(input.value).toBe("");
+    expect((await panel.findByRole<HTMLImageElement>("img", { name: "Vimble" })).src).toMatch(/^blob:/);
+    expect(callsTo(calls, "GET", file + first)[0].headers.get(TOKEN_HEADER)).toBe(TOKEN);
+    await userEvent.click(panel.getByRole("button", { name: "Approve Vimble for shelf" }));
+    await userEvent.click(panel.getByRole("button", { name: "Reject Pevrin" }));
+    expect(bodies(calls, "POST", shelf + "/" + first + "/approve")).toEqual([{}]);
+    expect(bodies(calls, "POST", shelf + "/" + second + "/reject")).toEqual([{}]);
+    expect(screen.queryByTestId("pending-" + first)).toBeNull();
+  } finally {
+    cleanup();
+    urls.restore();
+  }
+});
+
+it("reorders the shelf after a scene change and shows the chosen campaign picture", async () => {
+  const view = makeView();
+  view.state.status = "playing";
+  view.state.scene.title = "VIMBLE";
+  const shelf = "/api/campaigns/adventure-1/shelf";
+  const entries = ["Rilvor", "Vimble"].map((title, index) => ({
+    title, shelf_id: index ? "img-aaaaaaaaaaaa.jpg" : "img-bbbbbbbbbbbb.jpg",
+    url: "/api/files/adventure-1/shelf/" + (index ? "img-aaaaaaaaaaaa.jpg" : "img-bbbbbbbbbbbb.jpg"),
+    created_at: "2026-01-01T00:00:00Z",
+  }));
+  const show = "/api/sessions/session-001/shelf/img-aaaaaaaaaaaa.jpg/show";
+  const urls = fakeObjectUrls();
+  try {
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, view),
+      ["GET " + shelf]: () => json(200, entries),
+      ["GET " + entries[0].url]: () => picture(),
+      ["GET " + entries[1].url]: () => picture(),
+      ["POST " + show]: () => json(200, { version: 3 }),
+    }));
+    render(<ParentApp />);
+    const panel = within(await screen.findByRole("region", { name: "Picture shelf" }));
+    const labels = () => panel.getAllByRole("button").map((button) => button.textContent);
+    await waitFor(() => expect(labels()).toEqual(["Show Vimble", "Show Rilvor"]));
+    expect((await panel.findByRole<HTMLImageElement>("img", { name: "Vimble" })).src).toMatch(/^blob:/);
+    expect(callsTo(calls, "GET", entries[1].url)[0].headers.get(TOKEN_HEADER)).toBe(TOKEN);
+    view.state.scene.title = "Rilvor";
+    view.state.version += 1;
+    act(() => {
+      sockets[0].triggerOpen();
+      sockets[0].triggerMessage({ type: "ready" });
+      sockets[0].triggerMessage({ topic: "session.state", ts: "2026-01-01T00:00:00Z",
+        payload: { version: view.state.version }, schema_version: 1 });
+    });
+    await waitFor(() => expect(labels()).toEqual(["Show Rilvor", "Show Vimble"]));
+    await userEvent.click(panel.getByRole("button", { name: "Show Vimble" }));
+    expect(bodies(calls, "POST", show)).toEqual([{}]);
+  } finally {
+    cleanup();
+    urls.restore();
+  }
 });

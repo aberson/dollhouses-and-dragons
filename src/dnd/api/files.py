@@ -39,6 +39,7 @@ from dnd.storage.paths import (
     validate_session_id,
 )
 from dnd.storage.sessions import read_session
+from dnd.storage.shelf import on_shelf
 
 require_parent_or_child: Final = RequireScope({TokenScope.parent, TokenScope.child})
 ParentOrChild = Annotated[TokenSubject, Depends(require_parent_or_child)]
@@ -48,7 +49,15 @@ router = APIRouter(prefix="/api/files", tags=["files"])
 PICTURE_HEADERS: Final = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
-def child_may_see(engine: Engine, subject: TokenSubject, cid: str, sid: str, image_id: str) -> bool:
+def child_may_see(
+    engine: Engine,
+    subject: TokenSubject,
+    cid: str,
+    sid: str,
+    image_id: str,
+    *,
+    allow_avatar: bool = True,
+) -> bool:
     """Whether a child token may fetch this picture (blocking: reads the session record)."""
     if (subject.campaign_id, subject.session_id) != (cid, sid):
         return False
@@ -56,9 +65,31 @@ def child_may_see(engine: Engine, subject: TokenSubject, cid: str, sid: str, ima
     view_mode = session_view_mode(read_session(engine.paths, cid, sid))
     if not seat_fits_view_mode(state, view_mode, subject.seat):
         return False
-    return state.main_image_id == image_id or any(
-        p["avatar_image_id"] == image_id and subject.seat in (p["seat"], "party")
-        for p in state.players
+    return state.main_image_id == image_id or (
+        allow_avatar
+        and any(
+            p["avatar_image_id"] == image_id and subject.seat in (p["seat"], "party")
+            for p in state.players
+        )
+    )
+
+
+@router.get("/{cid}/shelf/{image_id}")
+def get_shelf_picture(
+    cid: str, image_id: str, subject: ParentOrChild, engine: EngineDep
+) -> FileResponse:
+    campaign = validate_campaign_id(cid)
+    image = validate_image_id(image_id)
+    if subject.scope is TokenScope.child:
+        sid = subject.session_id
+        if not sid or not child_may_see(engine, subject, campaign, sid, image, allow_avatar=False):
+            raise NotApprovedError("This shelf picture is not showing on this screen")
+    if not on_shelf(engine.paths, campaign, image):
+        raise ImageNotFoundError("shelf picture not found")
+    return FileResponse(
+        engine.paths.shelf_file(campaign, image),
+        media_type="image/jpeg",
+        headers=dict(PICTURE_HEADERS),
     )
 
 
@@ -105,6 +136,10 @@ def get_session_picture(
     ):
         raise NotApprovedError("this picture has not been approved for this screen")
     path = engine.paths.image_file(campaign_id, session_id, picture_id)
+    if not path.is_file() and on_shelf(engine.paths, campaign_id, picture_id):
+        state = engine.peek_state(campaign_id, session_id)
+        if state.main_from_shelf and state.main_image_id == picture_id:
+            path = engine.paths.shelf_file(campaign_id, picture_id)
     if not path.is_file():
         raise ImageNotFoundError("picture not found")
     return FileResponse(path, media_type="image/jpeg", headers=dict(PICTURE_HEADERS))

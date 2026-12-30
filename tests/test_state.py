@@ -68,11 +68,12 @@ SCRIPT: list[tuple[str, dict[str, Any]]] = [
     ("encounter_started", {"order": [{"kind": "seat", "id": "p1"}]}),
     ("turn_advanced", {"index": 0}),
     ("encounter_ended", {}),
+    ("shelf_image_shown", {"shelf_id": "img-bbbbbbbbbbbb.jpg"}),
 ]
 
 EXPECTED_DICT: dict[str, Any] = {
     "status": "playing",
-    "version": 41,
+    "version": 42,
     "encounter": None,
     "players": [
         {
@@ -159,7 +160,7 @@ def test_c11_fold_handles_every_event_type() -> None:
 def test_c11_fold_produces_section_3_shape() -> None:
     state = fold(_events())
     assert state.to_dict() == EXPECTED_DICT
-    assert state.jobs == {"job-27": {"purpose": "scene", "seat": None}}
+    assert state.jobs == {"job-27": {"purpose": "scene", "seat": None, "scene_title": "Cave"}}
     assert "jobs" not in state.to_dict()
 
 

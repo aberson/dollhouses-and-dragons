@@ -31,6 +31,7 @@ EVENT_TYPES: Final[tuple[str, ...]] = (
     "image_ready",
     "image_failed",
     "image_approved",
+    "shelf_image_shown",
     "image_rejected",
     "encounter_started",
     "turn_advanced",

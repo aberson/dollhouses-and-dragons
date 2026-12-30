@@ -160,6 +160,15 @@ class DataPaths:
     def campaign_file(self, campaign_id: str) -> Path:
         return self._join(CAMPAIGNS_DIRNAME, validate_campaign_id(campaign_id), CAMPAIGN_FILE)
 
+    def shelf_dir(self, campaign_id: str) -> Path:
+        return self._join(CAMPAIGNS_DIRNAME, validate_campaign_id(campaign_id), "shelf")
+
+    def shelf_file(self, campaign_id: str, image_id: str, *, metadata: bool = False) -> Path:
+        name = validate_image_id(image_id)
+        if metadata:
+            name = name.removesuffix(".jpg") + ".json"
+        return self._join(CAMPAIGNS_DIRNAME, validate_campaign_id(campaign_id), "shelf", name)
+
     def characters_dir(self, campaign_id: str) -> Path:
         return self._join(CAMPAIGNS_DIRNAME, validate_campaign_id(campaign_id), CHARACTERS_DIRNAME)
 
