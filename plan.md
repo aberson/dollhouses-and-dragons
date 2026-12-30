@@ -736,8 +736,8 @@ Appendix lists known transitive dependencies.
 ### Step M1: Observation run (15 minutes, real providers, no children)
 - **Source step:** Step 12
 - **Issue:** #13
-- **Commands:**
 - **Status:** host-only part run 2026-12-30 (findings in `docs/runs/`); operator approved M1 as passed 2026-12-30
+- **Commands:**
   ```powershell
   cd <repo>
   powershell -File scripts\launch.ps1
