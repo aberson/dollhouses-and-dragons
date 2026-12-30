@@ -918,6 +918,7 @@ it("reorders the shelf after a scene change and shows the chosen campaign pictur
       ["GET " + shelf]: () => json(200, entries),
       ["GET " + entries[0].url]: () => picture(),
       ["GET " + entries[1].url]: () => picture(),
+      "GET /api/files/adventure-1/shelf/img-cccccccccccc.jpg": () => picture(),
       ["POST " + show]: () => json(200, { version: 3 }),
     }));
     render(<ParentApp />);
@@ -926,6 +927,9 @@ it("reorders the shelf after a scene change and shows the chosen campaign pictur
     await waitFor(() => expect(labels()).toEqual(["Show Vimble", "Show Rilvor"]));
     expect((await panel.findByRole<HTMLImageElement>("img", { name: "Vimble" })).src).toMatch(/^blob:/);
     expect(callsTo(calls, "GET", entries[1].url)[0].headers.get(TOKEN_HEADER)).toBe(TOKEN);
+    const reads = callsTo(calls, "GET", shelf).length;
+    entries.push({ title: "Nuvrel", shelf_id: "img-cccccccccccc.jpg",
+      url: "/api/files/adventure-1/shelf/img-cccccccccccc.jpg", created_at: "2026-01-02T00:00:00Z" });
     view.state.scene.title = "Rilvor";
     view.state.version += 1;
     act(() => {
@@ -934,7 +938,8 @@ it("reorders the shelf after a scene change and shows the chosen campaign pictur
       sockets[0].triggerMessage({ topic: "session.state", ts: "2026-01-01T00:00:00Z",
         payload: { version: view.state.version }, schema_version: 1 });
     });
-    await waitFor(() => expect(labels()).toEqual(["Show Rilvor", "Show Vimble"]));
+    await waitFor(() => expect(labels()).toEqual(["Show Rilvor", "Show Vimble", "Show Nuvrel"]));
+    expect(callsTo(calls, "GET", shelf).length).toBeGreaterThan(reads);
     await userEvent.click(panel.getByRole("button", { name: "Show Vimble" }));
     expect(bodies(calls, "POST", show)).toEqual([{}]);
   } finally {

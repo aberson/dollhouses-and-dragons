@@ -73,7 +73,9 @@ from dnd.config import (
     AVATAR_IMAGE_EDGE,
     IMAGE_JOB_CONCURRENCY,
     IMAGE_JOB_SHUTDOWN_GRACE_S,
+    LIVE_PICTURE_RESERVE,
     MAX_OPEN_IMAGE_JOBS,
+    MAX_UNDECIDED_SHELF_PICTURES,
     PICTURE_TIMER_PERIOD_S,
     SCENE_IMAGE_MAX_EDGE,
 )
@@ -323,6 +325,7 @@ class ImageJobQueue:
         self.max_edge = max_edge
         self.shutdown_grace_s = shutdown_grace_s
         self._concurrency = concurrency
+        self._slot_loop: asyncio.AbstractEventLoop | None = None
         self._capacity = asyncio.Condition()
         self._running = 0
         self._waiting: list[_Job] = []
@@ -334,6 +337,10 @@ class ImageJobQueue:
 
     @contextlib.asynccontextmanager
     async def _slot(self, job: _Job) -> AsyncIterator[None]:
+        loop = asyncio.get_running_loop()
+        if self._slot_loop is not loop:
+            self._capacity = asyncio.Condition()
+            self._slot_loop = loop
         async with self._capacity:
             self._waiting.append(job)
             try:
@@ -446,7 +453,13 @@ class ImageJobQueue:
             raise AppError("the server is stopping", code="server_stopping", status=503)
 
         def decide(state: GameState) -> Sequence[tuple[str, object]]:
-            if len(state.open_jobs) + len(titles) > self.max_open:
+            outstanding = sum(j["purpose"] == "shelf" for j in state.jobs.values())
+            outstanding += sum(p["purpose"] == "shelf" for p in state.pending_images)
+            if outstanding + len(titles) > MAX_UNDECIDED_SHELF_PICTURES:
+                raise ImageQueueFullError(
+                    "Approve or reject prepared pictures before requesting more"
+                )
+            if len(state.open_jobs) + len(titles) > self.max_open - LIVE_PICTURE_RESERVE:
                 raise ImageQueueFullError("Wait for a picture to finish")
             return [
                 (

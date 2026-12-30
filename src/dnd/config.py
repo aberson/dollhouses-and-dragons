@@ -85,6 +85,8 @@ PICTURE_TIMER_PERIOD_S: Final = 1
 IMAGE_JOB_CONCURRENCY: Final = 2
 # Room for the shelf's pre-generation (up to 12 pictures) plus scene pictures and avatars.
 MAX_OPEN_IMAGE_JOBS: Final = 24
+MAX_UNDECIDED_SHELF_PICTURES: Final = 12
+LIVE_PICTURE_RESERVE: Final = 2
 # One Codex picture call takes about 45 seconds; past this its whole process tree is killed.
 CODEX_IMAGE_TIMEOUT_S: Final = 120.0
 # Stored scene pictures: JPEG, at most this many pixels on the long side, at this quality.
