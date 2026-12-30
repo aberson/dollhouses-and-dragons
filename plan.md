@@ -689,7 +689,7 @@ Appendix lists known transitive dependencies.
 ### Step 11: End of session and the next session
 - **Problem:** Implement End session as re-runnable sub-steps: write `summary.md` with the text provider using the `summary` task's model from the settings (a plain event digest if the provider fails), update `campaign.json` `story_so_far`, save characters and avatars to the campaign, delete pictures never approved, revoke the session's child tokens (Step 3 already revokes them in a hook after `session_ended` is appended and only logs a failure: move the revocation before the append and make a failure stop the End so it can be run again), then append `session_ended` last; a second End is a no-op. A new session in the same campaign offers the saved characters in the lobby and gives the suggester the story so far. Add the Ended page.
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-30)
 - **Issue:** #11
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** a saved session and a second session that continues it.
