@@ -7,13 +7,16 @@ from collections.abc import Sequence
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
 
 from dnd.ai.summarizer import prepare_end
+from dnd.api.auth import is_loopback_peer, peer_address
 from dnd.api.auth_dep import AuthDb, AuthNow, Parent, require_parent
 from dnd.api.campaigns import saved_characters
 from dnd.api.deps import EngineDep
 from dnd.core.auth import live_child_seats
 from dnd.core.errors import (
+    AppError,
     NoOpenSessionError,
     NoPlayersError,
     SessionAlreadyStartedError,
@@ -90,6 +93,27 @@ async def get_transcript(
         "lines": list(audio.recent) if key == audio.key else [],
         "status": audio.status if key == audio.key else "Not listening",
     }
+
+
+class ReplayLine(BaseModel):
+    campaign_id: str
+    text: str = Field(min_length=1, max_length=4096)
+
+
+@router.post("/{sid}/transcript/replay")
+async def replay_line(
+    session_id: SessionId, _: Parent, body: ReplayLine, engine: EngineDep, request: Request
+) -> dict[str, bool]:
+    if not is_loopback_peer(peer_address(request)):
+        raise AppError("Replay runs on the host", status=403, code="replay_loopback_only")
+    key = await asyncio.to_thread(open_session_key, engine, session_id)
+    audio = request.app.state.audio
+    if key != (body.campaign_id, session_id) or audio.key != key:
+        raise SessionNotOpenError("the original session is no longer open")
+    if audio.paused:
+        raise AppError("The microphone is paused", status=409, code="mic_paused")
+    audio.record_line(key, body.text, 1.0)
+    return {"accepted": True}
 
 
 def decide_start(state: GameState) -> Sequence[tuple[str, object]]:

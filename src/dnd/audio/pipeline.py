@@ -102,16 +102,7 @@ class AudioPipeline:
             async for segment in capture:
                 line = await recognizer.transcribe(segment)
                 if line.text.strip():
-                    payload = {
-                        "ts": self.engine.clock(),
-                        "text": line.text,
-                        "confidence": line.confidence,
-                    }
-                    path = self.engine.paths.transcript_file(*key)
-                    with path.open("a", encoding="utf-8") as stream:
-                        stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
-                    self.recent.append(payload)
-                    self.engine.publish(*key, Topic.transcript, payload)
+                    self.record_line(key, line.text, line.confidence)
             raise RuntimeError("Microphone stream ended")
         except Exception as exc:
             log.exception("microphone or transcription unavailable")
@@ -126,6 +117,15 @@ class AudioPipeline:
             if self._capture is not None:
                 await self._capture.stop()
                 self._capture = None
+
+    def record_line(self, key: Key, text: str, confidence: float) -> None:
+        """Record and publish one recognized or replayed line on the app's event loop."""
+        payload = {"ts": self.engine.clock(), "text": text, "confidence": confidence}
+        path = self.engine.paths.transcript_file(*key)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        self.recent.append(payload)
+        self.engine.publish(*key, Topic.transcript, payload)
 
     async def _stop(self) -> None:
         if self._worker is not None:

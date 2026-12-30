@@ -1,0 +1,8 @@
+# Made-up sample for a synthetic session. No real play is recorded here.
+Parent: The glimmerpods have gone quiet in Yimvrel. What does Vemlin notice?
+Child A: Three tiny footprints lead to a wobbling leaf.
+Child B: My character Nuvrel asks the leaf to hum.
+Parent: A round Zimblet peeks out. It is looking for a missing bell.
+Child A: Vemlin follows the speckles toward the pond.
+Child B: Nuvrel offers to carry the little bell home.
+Parent: The Zimblet rings it once and the glimmerpods shine again.
