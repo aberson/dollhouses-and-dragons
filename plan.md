@@ -667,7 +667,7 @@ Appendix lists known transitive dependencies.
 ### Step 9: Suggester
 - **Problem:** Reuse `ai/proc.py` from Step 6 for both text adapters, and give text jobs their own temporary working folders outside `<data dir>/image-jobs` (startup cleanup removes marked folders there). Add the settings store and routes (`GET`/`PUT /api/settings` with the floors and ceilings of section 4, kept in the `settings` table; the limits and the text-model choice list live once in `config.py`). Add the `TextProvider` interface with a fake, a Codex text adapter (`codex.cmd exec --skip-git-repo-check --ephemeral --sandbox read-only -C <empty dir> -`, prompt on stdin, model from the settings; list the CLI's real model ids first and record them in `config.py`), and the Claude adapter (`claude -p --model <from settings> --tools "" --strict-mcp-config --no-session-persistence --setting-sources project`, prompt on stdin, empty temporary working folder, timeout 60 s, never `--bare`; try `--output-format json --json-schema`, fall back to extracting JSON from text). Build the suggester: batch call every `suggest_interval_s` (skipped when nothing new has arrived, and while paused), right after a steering note, and on "suggest now"; strict validation against the one kind list; drip one every `drip_interval_s`; expire after `SUGGESTION_TTL_S`; approval applies the suggestion to the state (scene, activity, NPC, enemy, action set; in the lobby, `character` for a seat). Add the approve and steer routes and publish `suggestions`.
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-30)
 - **Issue:** #9
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** suggestions offered, expired and applied through the API.
@@ -676,7 +676,7 @@ Appendix lists known transitive dependencies.
 - **Depends on:** 5, 8
 
 ### Step 10: Suggestion strip and steering on the parent page
-- **Problem:** Build the suggestion strip (cards appear as they are released, show a countdown, vanish at expiry, one tap approves), a "suggest now" button, the lobby's character-name suggestion on the player card, the steering note box, and the settings panel (sliders or steppers bounded by the limits the server returns, pause switches, and a provider and model picker per text task).
+- **Problem:** Facts from Step 9 for this page: "suggest now" forces one call even when nothing new has arrived; pausing suggestions drops unreleased cards and ignores a late reply, cards already shown keep their expiry, and after un-pausing no new batch comes until something new is said or "suggest now" is pressed (say so near the pause switch); `GET /api/settings` returns the values with their floors, ceilings and the model choice list. Build the suggestion strip (cards appear as they are released, show a countdown, vanish at expiry, one tap approves), a "suggest now" button, the lobby's character-name suggestion on the player card, the steering note box, and the settings panel (sliders or steppers bounded by the limits the server returns, pause switches, and a provider and model picker per text task).
 - **Type:** code
 - **Status:** pending
 - **Issue:** #10
