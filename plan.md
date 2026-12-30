@@ -656,7 +656,7 @@ Appendix lists known transitive dependencies.
 ### Step 8: Whisper transcript
 - **Problem:** Copy the toybox audio modules (`capture`, `ring_buffer`, `vad`, `stt`, `devices`; remove the metrics import). Write the pipeline: each utterance is appended to `transcript.jsonl`, published on `transcript`, and kept in a rolling buffer. Honor the session's whisper option and `DND_DISABLE_AUDIO=1`. Add `scripts/fetch_models.py` for the Silero VAD model. Add the microphone pause: a `mic_paused` setting that stops capture and transcription at once, a large pause switch on the parent page with a clear "not listening" mark, and a `PUT` route for it if the settings routes of Step 9 do not exist yet (Step 9 then folds it into the settings store). Show the live transcript on the parent page; report microphone and model problems on `notices`.
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-30)
 - **Issue:** #8
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** live transcript on the parent page during a session.
