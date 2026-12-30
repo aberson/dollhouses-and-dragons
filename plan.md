@@ -722,7 +722,7 @@ Appendix lists known transitive dependencies.
 ### Step 14: Picture shelf and pre-generation
 - **Problem:** Note from Step 6: allow pre-generation requests in the lobby as well as during play, and decide in this step whether a parent's scene picture request jumps ahead of a pre-generation backlog (recommended: yes). Add the campaign picture shelf. Storage: `shelf/` under the campaign with one JPEG and one small JSON (`shelf_id` = the image id, `title`, `created_at`) per picture; every approved scene picture is copied onto it with the scene title. Routes: list the shelf, pre-generate from a list of titles (background jobs through the existing image queue; results wait as pending shelf pictures until approved or rejected), and show a shelf picture in the open session (`shelf_image_shown`, which sets the main picture at once). The gated `/files` route serves a shelf picture to a child token only when it is the session's current main picture. Parent page: a shelf strip on the Play page (matching titles first when the scene changes), and a pre-generate box on the Lobby and Play pages.
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-30)
 - **Issue:** #16
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** instant pictures from a per-campaign shelf, and pictures prepared ahead of a session.
