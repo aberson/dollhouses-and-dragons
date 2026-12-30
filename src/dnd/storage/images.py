@@ -89,19 +89,21 @@ def _denied_details(path: Path) -> str:
         return f"current account owns file={owner}; read access={os.access(path, os.R_OK)}"
 
     # ACL entries are ordered by precedence. Check the single ReadData right for this
-    # token, and emit only booleans. The path is passed as data through the environment.
+    # token. A missing match leaves access undetermined. Only flags leave the subprocess.
     script = (
         "$ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); "
         "$sid=[Security.Principal.SecurityIdentifier]; "
         "$acl=Get-Acl -LiteralPath $env:DND_DIAGNOSTIC_FILE; "
-        "$owner=$acl.GetOwner($sid) -eq $id.User; $read=$false; "
+        "$owner=$acl.GetOwner($sid) -eq $id.User; $read='undetermined'; "
         "foreach($r in $acl.GetAccessRules($true,$true,$sid)){ "
         "if(($r.PropagationFlags -band 2) -or -not ($r.FileSystemRights -band 1)){continue}; "
-        "if($r.IdentityReference -eq $id.User -or $id.Groups.Contains($r.IdentityReference)){ "
+        "$ownerRule=$owner -and $r.IdentityReference.Value -eq 'S-1-3-4'; "
+        "if($ownerRule -or $r.IdentityReference -eq $id.User -or "
+        "$id.Groups.Contains($r.IdentityReference)){ "
         "$read=$r.AccessControlType -eq 'Allow'; break }}; "
         "Write-Output $owner; Write-Output $read"
     )
-    owner_text = read_text = "unknown"
+    owner_text = read_text = "not determined"
     try:
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
@@ -113,12 +115,10 @@ def _denied_details(path: Path) -> str:
             check=False,
         )
         flags = result.stdout.strip().lower().splitlines()
-        if (
-            result.returncode == 0
-            and len(flags) == 2
-            and all(v in ("true", "false") for v in flags)
-        ):
-            owner_text, read_text = ["yes" if v == "true" else "no" for v in flags]
+        if result.returncode == 0 and len(flags) == 2:
+            labels = {"true": "yes", "false": "no"}
+            owner_text = labels.get(flags[0], "not determined")
+            read_text = labels.get(flags[1], "not determined")
     except (OSError, subprocess.TimeoutExpired):
         pass
     return f"current account owns file={owner_text}; read access={read_text}"

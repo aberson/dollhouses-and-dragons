@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import struct
+import subprocess
+import sys
 import zlib
 from pathlib import Path
 
@@ -214,3 +217,37 @@ def test_untrusted_permission_error_text_is_not_logged():
 
     error = PermissionError("FixtureMachine/FixtureAccount")
     assert denied_message(error) == "picture file access denied"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file ACL semantics")
+@pytest.mark.parametrize(
+    ("rights", "expected"),
+    [("FullControl", "yes"), ("ReadPermissions,ChangePermissions,Delete", "not determined")],
+)
+def test_windows_owner_rights_read_diagnostic(tmp_path: Path, rights: str, expected: str) -> None:
+    from dnd.storage.images import _denied_details
+
+    path = tmp_path / "portrait.jpg"
+    path.write_bytes(b"fixture")
+    # Give this temporary file an explicit OWNER RIGHTS rule independent of the temp
+    # directory's inherited ACL. All changes are confined to the disposable file.
+    script = (
+        "$ErrorActionPreference='Stop'; $path=$env:DND_TEST_PORTRAIT; "
+        "$acl=Get-Acl -LiteralPath $path; "
+        "$acl.SetOwner([Security.Principal.WindowsIdentity]::GetCurrent().User); "
+        "$acl.SetAccessRuleProtection($true,$false); "
+        "$sid=[Security.Principal.SecurityIdentifier]::new('S-1-3-4'); "
+        "$rights=$env:DND_TEST_RIGHTS; "
+        "$rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,$rights,'Allow'); "
+        "$acl.SetAccessRule($rule); Set-Acl -LiteralPath $path -AclObject $acl"
+    )
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        env={**os.environ, "DND_TEST_PORTRAIT": str(path), "DND_TEST_RIGHTS": rights},
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    if expected == "yes":
+        assert path.read_bytes() == b"fixture"
+    assert _denied_details(path) == f"current account owns file=yes; read access={expected}"

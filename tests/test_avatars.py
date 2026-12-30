@@ -396,3 +396,26 @@ def test_stale_redo_preserves_current_reference(lobby, app, parent):
     assert [p["image_id"] for p in _state(parent)["pending_images"]] == [image]
     folder = app.state.engine.paths.session_dir(cid, sid)
     assert len(list(folder.glob("avatar-ref-*.jpg"))) == 1
+
+
+def test_redo_is_scoped_to_the_seat_with_the_pending_avatar(lobby, app, parent):
+    cid, sid = lobby
+    seats = f"/api/sessions/{sid}/players"
+    parent.post(f"{seats}/p2/character", json={"character_name": "Velmip"}).raise_for_status()
+    second = request_picture(parent, app, sid, seat="p2", reference=sketch())
+    folder = app.state.engine.paths.session_dir(cid, sid)
+    (reference,) = folder.glob("avatar-ref-*.jpg")
+    saved = reference.read_bytes()
+
+    first = request_picture(parent, app, sid, seat="p1")
+    pending = [
+        {"purpose": "avatar", "seat": "p2", "image_id": second},
+        {"purpose": "avatar", "seat": "p1", "image_id": first},
+    ]
+    assert _state(parent)["pending_images"] == pending
+    events = read_events(app, cid, sid)
+    response = parent.post(f"{seats}/p1/avatar", params={"redo": second})
+    assert (response.status_code, response.json()["error"]["code"]) == (409, "image_not_pending")
+    assert read_events(app, cid, sid) == events
+    assert _state(parent)["pending_images"] == pending
+    assert reference.read_bytes() == saved
