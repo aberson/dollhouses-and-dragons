@@ -32,6 +32,7 @@ from dnd.api.host_guard import (
     allowed_origins,
     lan_access_warning,
 )
+from dnd.audio.pipeline import AudioPipeline
 from dnd.clock import AuthClock, Clock, utc_now, utc_now_iso
 from dnd.config import Settings, load_settings
 from dnd.core.auth import prune_tokens, revoke_session_tokens
@@ -207,6 +208,7 @@ def create_app(
     paths = DataPaths(settings.data_dir)
     pubsub = PubSub()
     engine = Engine(paths, clock=clock, pubsub=pubsub)
+    audio = AudioPipeline(engine)
     database = db_path(paths.data_dir)
     engine.add_session_ended_hook(lambda cid, sid: end_session_auth(database, cid, sid))
     work_root = settings.resolved_work_dir()
@@ -245,6 +247,13 @@ def create_app(
             log.info("removed %d leftover picture job folder(s) or staging file(s)", leftovers)
         # Producers on other threads publish through pubsub.publish_threadsafe onto this loop.
         pubsub.bind_loop(asyncio.get_running_loop())
+        loop = asyncio.get_running_loop()
+
+        def close_audio(cid: str, sid: str) -> None:
+            asyncio.run_coroutine_threadsafe(audio.close((cid, sid)), loop).result()
+
+        engine.add_session_ended_hook(close_audio)
+        await audio.refresh()
         timer = asyncio.create_task(image_jobs.run_timer())
         try:
             yield
@@ -253,6 +262,8 @@ def create_app(
             timer.cancel()
             with suppress(asyncio.CancelledError):
                 await timer
+            await audio.close()
+            engine.remove_session_ended_hook(close_audio)
             await image_jobs.shutdown()
             pubsub.bind_loop(None)
 
@@ -272,6 +283,7 @@ def create_app(
     app.state.pair_limiter = PairRateLimiter()
     app.state.auth_now = auth_now
     app.state.pubsub = pubsub
+    app.state.audio = audio
     app.state.image_jobs = image_jobs
     # The WebSocket Origin allow-list is derived from the Host allow-list, never kept by hand.
     app.state.ws_origins = allowed_origins(hosts)

@@ -18,6 +18,7 @@ import type { WsClientOptions } from "../shared/wsClient";
 import { addNotice, Notices, parseNotice } from "./components/Notices";
 import type { NoticeItem } from "./components/Notices";
 import { PinLogin } from "./components/PinLogin";
+import { TranscriptPane } from "./components/TranscriptPane";
 import { PinSetup } from "./components/PinSetup";
 import { Lobby } from "./pages/Lobby";
 import { Play } from "./pages/Play";
@@ -64,6 +65,8 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   const [reloads, setReloads] = useState(0);
   const reload = useCallback(() => setReloads((n) => n + 1), []);
   const [notices, setNotices] = useState<NoticeItem[]>([]);
+  const [transcriptRevision, setTranscriptRevision] = useState(0);
+  const refreshTranscript = () => setTranscriptRevision(n => n + 1);
   const nextNoticeId = useRef(1);
   const dismissNotice = useCallback(
     (id: number) => setNotices((list) => list.filter((n) => n.id !== id)),
@@ -95,6 +98,7 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
       getToken: () => api.tokens.get(),
       onEnvelope: (envelope) => {
         if (envelope.topic === "session.state" || envelope.topic === "images.pending") reload();
+        if (envelope.topic === "transcript" || envelope.topic === "notices") refreshTranscript();
         if (envelope.topic === "notices") {
           const notice = parseNotice(envelope.payload);
           if (notice !== null) {
@@ -103,7 +107,7 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
           }
         }
       },
-      onReady: reload,
+      onReady: () => { reload(); refreshTranscript(); },
       clearToken: () => api.tokens.clear(),
       onAuthRefused,
     });
@@ -116,6 +120,10 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   const page: SessionPage = view === undefined && error !== null ? "error" : pageFor(view);
   const banner = (
     <>
+      {view && view.session.options.whisper && (
+        <TranscriptPane key={view.campaign.id + "/" + view.session.id} api={api}
+          sid={view.session.id} revision={transcriptRevision} />
+      )}
       <Notices notices={notices} onDismiss={dismissNotice} />
       {error !== null && page !== "error" ? (
         <p role="alert" data-testid="session-refresh-error" style={{ color: "#c0392b" }}>

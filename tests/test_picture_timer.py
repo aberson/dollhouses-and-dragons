@@ -48,6 +48,7 @@ def test_picture_interval_limits_and_scope(pacing, app, parent):
     assert parent.get("/api/settings").json()["values"] == {
         "picture_interval_s": 30,
         "pictures_paused": False,
+        "mic_paused": False,
     }
     for invalid in (29, 901):
         res = parent.put("/api/settings", json={"picture_interval_s": invalid})

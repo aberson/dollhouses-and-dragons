@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from dnd.api.auth_dep import Parent, require_parent
@@ -97,7 +97,8 @@ def get_campaign(campaign_id: CampaignId, _: Parent, paths: PathsDep) -> dict[st
 
 @router.post("/{cid}/sessions", status_code=status.HTTP_201_CREATED)
 async def post_session(
-    campaign_id: CampaignId, _: Parent, body: CreateSessionBody, engine: EngineDep
+    campaign_id: CampaignId, _: Parent, body: CreateSessionBody, engine: EngineDep, request: Request
 ) -> dict[str, Any]:
     record = await engine.create_session(campaign_id, body.name, body.options)
+    await request.app.state.audio.refresh()
     return {"id": record["id"]}

@@ -98,6 +98,24 @@ function envelope(topic: string, payload: Record<string, unknown>): void {
   });
 }
 
+it("refreshes the parent transcript when a speech message arrives", async () => {
+  const current = view();
+  current.session.options.whisper = true;
+  let lines: { ts: string; text: string; confidence: number }[] = [];
+  fakeServer(routes({
+    "GET /api/sessions/current": () => json(200, current),
+    "GET /api/sessions/session-001/transcript": () => json(200, {
+      status: "Listening", mic_paused: false, lines,
+    }),
+  }));
+  render(<ParentApp />);
+  await screen.findByText("Listening");
+  ready();
+  lines = [{ ts: "2026-12-29T18:00:00Z", text: "Find the glowbim", confidence: 0.8 }];
+  envelope("transcript", lines[0]!);
+  expect(await screen.findByText("Find the glowbim")).toBeTruthy();
+});
+
 describe("Pictures on the Play page", () => {
   it("asks for a picture with Picture now and shows that it is being made", async () => {
     let current = view();

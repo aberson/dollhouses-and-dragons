@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
 
 from dnd.api.auth_dep import require_parent
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/api/settings", dependencies=[Depends(require_parent)
 class PictureSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     picture_interval_s: StrictInt | None = None
+    mic_paused: StrictBool | None = None
     pictures_paused: StrictBool | None = None
 
 
@@ -34,13 +36,19 @@ def get_settings(engine: EngineDep) -> dict[str, Any]:
 
 
 @router.put("")
-def put_settings(engine: EngineDep, body: PictureSettings) -> dict[str, Any]:
+async def put_settings(
+    engine: EngineDep, body: PictureSettings, request: Request
+) -> dict[str, Any]:
     interval = body.picture_interval_s
     if interval is not None and not MIN_PICTURE_INTERVAL_S <= interval <= MAX_PICTURE_INTERVAL_S:
         raise AppError("Picture interval is outside its limits", code="out_of_range", status=422)
     # Each new session starts from its own interval option.
-    session = engine.current_session_snapshot()
+    session = await asyncio.to_thread(engine.current_session_snapshot)
     if interval is not None and session is None:
         raise AppError("Open a session to set its interval", code="no_open_session", status=409)
-    values, _ = picture_values(engine.paths, session, body.model_dump(exclude_none=True))
+    values, _ = await asyncio.to_thread(
+        picture_values, engine.paths, session, body.model_dump(exclude_none=True)
+    )
+    if body.mic_paused is not None:
+        await request.app.state.audio.refresh()
     return {"values": values}

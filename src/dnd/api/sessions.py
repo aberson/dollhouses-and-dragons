@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Sequence
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from dnd.api.auth_dep import AuthDb, AuthNow, Parent, require_parent
 from dnd.api.campaigns import saved_characters
@@ -66,6 +66,19 @@ def get_current_session(_: Parent, engine: EngineDep, conn: AuthDb, now: AuthNow
         saved_characters=saved_characters(engine.paths, cid),
         paired_seats=live_child_seats(conn, cid, sid, now=now()),
     )
+
+
+@router.get("/{sid}/transcript")
+async def get_transcript(
+    session_id: SessionId, engine: EngineDep, request: Request
+) -> dict[str, Any]:
+    key = await asyncio.to_thread(open_session_key, engine, session_id)
+    audio = request.app.state.audio
+    return {
+        "mic_paused": audio.paused,
+        "lines": list(audio.recent) if key == audio.key else [],
+        "status": audio.status if key == audio.key else "Not listening",
+    }
 
 
 def decide_start(state: GameState) -> Sequence[tuple[str, object]]:

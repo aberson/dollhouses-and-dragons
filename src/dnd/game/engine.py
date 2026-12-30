@@ -432,6 +432,10 @@ class Engine:
         """Run ``hook(campaign_id, session_id)`` (blocking, in a worker thread) after an end."""
         self._session_ended_hooks.append(hook)
 
+    def remove_session_ended_hook(self, hook: SessionEndedHook) -> None:
+        if hook in self._session_ended_hooks:
+            self._session_ended_hooks.remove(hook)
+
     def _signal(self, key: SessionKey, event: Event) -> None:
         """Publish the change signal for an appended event (on the loop; never blocks)."""
         if self.pubsub is None:

@@ -20,11 +20,13 @@ def picture_values(
     values = {
         "picture_interval_s": min(MAX_PICTURE_INTERVAL_S, max(MIN_PICTURE_INTERVAL_S, interval)),
         "pictures_paused": False,
+        "mic_paused": False,
     }
     interval_key = "/".join((*key, "picture_interval_s")) if key else "picture_interval_s"
     keys = {
         "picture_interval_s": interval_key,
         "pictures_paused": "pictures_paused",
+        "mic_paused": "mic_paused",
     }
     with closing(connect(db_path(paths.data_dir))) as db, db:
         for name, column in keys.items():

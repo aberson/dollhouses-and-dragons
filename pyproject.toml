@@ -12,6 +12,10 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "pillow>=13.0.0",
     "python-multipart>=0.0.37",
+    "sounddevice>=0.5.5",
+    "onnxruntime>=1.25.1",
+    "faster-whisper>=1.2.1",
+    "numpy>=2.4.4",
 ]
 
 [dependency-groups]
@@ -50,3 +54,7 @@ strict = true
 python_version = "3.12"
 mypy_path = "src"
 packages = ["dnd"]
+
+[[tool.mypy.overrides]]
+module = ["sounddevice", "onnxruntime", "faster_whisper"]
+ignore_missing_imports = true
