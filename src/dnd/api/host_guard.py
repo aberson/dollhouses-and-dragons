@@ -31,10 +31,9 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
-from dnd.core.bind_guard import LOOPBACK_HOSTS as BIND_LOOPBACK_HOSTS
+from dnd.core.bind_guard import LOOPBACK_HOSTS
 from dnd.core.errors import HostNotAllowedError, error_body
 
-LOOPBACK_NAMES: Final = ("localhost", "127.0.0.1", "[::1]")
 DEFAULT_HTTP_PORT: Final = 80
 WS_POLICY_VIOLATION: Final = 1008
 _MESSAGE: Final = "this server only answers requests addressed to its own names"
@@ -51,6 +50,11 @@ def _ip_literal(value: str | None) -> str | None:
     if ip.is_unspecified:
         return None
     return f"[{ip.compressed}]" if ip.version == 6 else ip.compressed
+
+
+# The ``Host`` header spellings of the one loopback-name set (``core/bind_guard.py``): an IPv6
+# address is bracketed there (``[::1]``), names and IPv4 addresses are unchanged.
+LOOPBACK_NAMES: Final = tuple(sorted(_ip_literal(name) or name for name in LOOPBACK_HOSTS))
 
 
 def _with_port(names: Iterable[str], port: int) -> set[str]:
@@ -78,6 +82,16 @@ def allowed_hosts(
     return frozenset(allowed)
 
 
+def allowed_origins(hosts: Iterable[str]) -> frozenset[str]:
+    """The WebSocket ``Origin`` allow-list: ``http://`` + each value of :func:`allowed_hosts`.
+
+    Derived, never hand-kept: a page served under an allowed ``Host`` (the built frontend on the
+    server port, the Vite dev server on the dev port, the LAN address) has exactly that origin.
+    No ``https://`` origins: the app has no TLS.
+    """
+    return frozenset(f"http://{host}" for host in hosts)
+
+
 def lan_access_warning(bind_host: str | None, lan_ip: str | None) -> str | None:
     """A startup warning when the server listens beyond loopback but no LAN name is allowed.
 
@@ -85,7 +99,7 @@ def lan_access_warning(bind_host: str | None, lan_ip: str | None) -> str | None:
     LAN device would get 400 ``host_not_allowed`` with nothing saying why. ``None`` otherwise
     (loopback, a specific IP bind, a configured LAN address, or an unknown bind).
     """
-    if bind_host is None or lan_ip is not None or bind_host in BIND_LOOPBACK_HOSTS:
+    if bind_host is None or lan_ip is not None or bind_host in LOOPBACK_HOSTS:
         return None
     if _ip_literal(bind_host) is not None:
         return None
@@ -132,4 +146,10 @@ class HostAllowListMiddleware:
         await response(scope, receive, send)
 
 
-__all__ = ["LOOPBACK_NAMES", "HostAllowListMiddleware", "allowed_hosts", "lan_access_warning"]
+__all__ = [
+    "LOOPBACK_NAMES",
+    "HostAllowListMiddleware",
+    "allowed_hosts",
+    "allowed_origins",
+    "lan_access_warning",
+]

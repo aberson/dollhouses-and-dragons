@@ -9,6 +9,23 @@
 export const TOKEN_HEADER = "X-Dnd-Token";
 export const TOKEN_STORAGE_KEY = "dnd.parentToken";
 
+// The WebSocket endpoint (src/dnd/ws/server.py WS_PATH). The token never goes in this URL: the
+// clients send it as their first message ({"type": "auth", token}).
+export const WS_PATH = "/ws";
+
+export interface LocationLike {
+  protocol: string;
+  host: string;
+}
+
+// ws://<the page's own host>/ws: the same origin the page came from, so the backend's Origin
+// allow-list (derived from its Host allow-list) admits it, and in development the Vite dev server
+// proxies it. No query string, ever.
+export function wsUrl(location: LocationLike = window.location): string {
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${scheme}//${location.host}${WS_PATH}`;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;

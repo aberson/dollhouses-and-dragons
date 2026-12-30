@@ -148,6 +148,36 @@ class PinLockedError(AppError):
     status = 423
 
 
+class PairCodeInvalidError(AppError):
+    """The pairing code is wrong, used, expired or for a session that has ended (one code for all,
+    so a guess learns nothing about which)."""
+
+    code = "pair_code_invalid"
+    status = 401
+
+
+class PairLockedError(AppError):
+    """Too many wrong pairing codes from this client; ``Retry-After`` carries the seconds left."""
+
+    code = "pair_locked"
+    status = 423
+
+
+class PairRateLimitedError(AppError):
+    """Too many wrong pairing codes from all clients together; ``Retry-After`` as above."""
+
+    code = "pair_rate_limited"
+    status = 429
+
+
+class PairCodesCancelledError(AppError):
+    """Repeated wrong codes cancelled every live code; pairing waits until the parent issues a
+    new one."""
+
+    code = "pair_codes_cancelled"
+    status = 409
+
+
 class HostNotAllowedError(AppError):
     """The request's ``Host`` header is not one of the server's own names (DNS rebinding)."""
 

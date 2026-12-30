@@ -415,7 +415,9 @@ envelope `{topic, ts, payload, schema_version}`):
 | `suggestions` | parent | `{visible: [suggestion as in the parent view]}` |
 | `images.pending` | parent | `{pending: [{image_id, purpose, seat}]}` |
 | `picks` | parent | `{action_set_id, picks: {seat: choice_index}}` |
-| `notices` | parent | `{level: "info"\|"warn", source: "text"\|"image"\|"mic", message}` |
+| `notices` | parent | `{level: "info"\|"warn", source: "text"\|"image"\|"mic"\|"pairing", message}` |
+
+**WebSocket protocol facts (built in Step 3).** After the handshake the client has 5 seconds to send the auth message; the server answers `ready`; a subscription starts empty and `subscribe` adds topics the scope allows (`rejected` otherwise); a malformed message after auth gets `bad_message`. Close codes: 1008 means the token was refused, revoked or expired, or the session ended, and is final (the shared client `frontend/src/shared/wsClient.ts` stops reconnecting and calls `clearToken` and `onAuthRefused`); 1009 means a message over 4,096 characters (frames are capped at 16 KiB by the server); 1013 means a connection cap was reached (16 not-yet-signed-in sockets and 64 total, at most 4 not-yet-signed-in per device, with 4 and 8 reserved for the host computer). The token on an open socket is re-checked on every heartbeat. Code that publishes from a worker thread must use the hub's `publish_threadsafe`; `publish` runs on the event loop only. Pairing: 20 wrong codes across all devices cancel every live code (`409 pair_codes_cancelled`, a `notices` message with `source: "pairing"`) until the parent issues a new one.
 
 ## 7. Project Structure
 
@@ -597,7 +599,7 @@ Appendix lists known transitive dependencies.
 ### Step 3: Pairing and WebSocket
 - **Problem:** Add pairing codes (4 digits, single use, 5 minutes, rate limited with lockout) that yield child tokens bound to the open session and a seat or `party`. Copy toybox `core/pubsub.py`, `ws/envelope.py`, `ws/heartbeat.py`, `ws/server.py`; write `ws/topics.py` with the section 6 topics and per-scope permissions; build the Origin allow-list from Step 2's `allowed_hosts()` helper (`http://` + each allowed host, so the loopback dev origin on port 4420 is admitted and the Vite `/ws` proxy works in development), never a second hand-kept list. Re-probe the Host guard with a real WebSocket handshake (Step 2 could not: no WebSocket route existed). Also fold in four small Step 2 review notes: use one shared loopback-name set for `host_guard.py` and `bind_guard.py`; name the variable in the error when `DND_PORT` or `DND_DEV_PORT` is not a number and range-check `--port`; remove the unused `pin_is_set` re-export in `bind_guard.py`; correct `Engine.open_session`'s docstring (it is for startup recovery only). Copy the frontend `ws.ts` clients.
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-29)
 - **Issue:** #3
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** child devices can pair and both sides get live change signals.
@@ -606,13 +608,13 @@ Appendix lists known transitive dependencies.
 - **Depends on:** 2
 
 ### Step 4: Setup, lobby and the child screen shell
-- **Problem:** Build the parent pages for campaign and session setup (with the setup questions, including the optional adventure seed) and the lobby (add players, type or pick character names, show pairing codes, Start). Build `game/views.py` (parent view and the approval-only child view), the players and child routes, the child pairing screen, and the child view with avatar placeholder (initials), name top middle and empty main area; and the party view showing every seat.
+- **Problem:** Fold in the Step 3 review notes first: wire the shared WebSocket client's `onAuthRefused` and `clearToken` on both pages (parent: back to PIN login; child: back to the pairing screen); make `POST /api/auth/pairing-codes` refuse a seat that has no player in the open session (`party` only when the session's view mode is `party`); cap signed-in sockets per token (4) so one token cannot fill the total cap; remove or test the unreachable post-auth disconnect handler in `ws/server.py`; and give `WS_MAX_SIZE_BYTES` real headroom over the 4,096-character cap or correct its comment. Build the parent pages for campaign and session setup (with the setup questions, including the optional adventure seed) and the lobby (add players, type or pick character names, show pairing codes, Start). Build `game/views.py` (parent view and the approval-only child view), the players and child routes, the child pairing screen, and the child view with avatar placeholder (initials), name top middle and empty main area; and the party view showing every seat.
 - **Type:** code
 - **Status:** pending
 - **Issue:** #4
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** players added on the parent page appear by name on paired child screens.
-- **Files:** `src/dnd/api/players.py`, `src/dnd/api/child.py`, `src/dnd/api/sessions.py`, `src/dnd/game/views.py`, `src/dnd/game/engine.py`, `frontend/src/parent/pages/Setup.tsx`, `frontend/src/parent/pages/Lobby.tsx`, `frontend/src/parent/components/PairingCodes.tsx`, `frontend/src/parent/components/PlayerCard.tsx`, `frontend/src/parent/App.tsx`, `frontend/src/child/App.tsx`, `frontend/src/child/components/PairScreen.tsx`, `frontend/src/child/components/SeatHeader.tsx`, `frontend/src/child/components/PartyHeader.tsx`, `tests/test_lobby.py`, `tests/test_child_view.py`
+- **Files:** `src/dnd/api/players.py`, `src/dnd/api/child.py`, `src/dnd/api/auth.py`, `src/dnd/ws/server.py`, `src/dnd/api/sessions.py`, `src/dnd/game/views.py`, `src/dnd/game/engine.py`, `frontend/src/parent/pages/Setup.tsx`, `frontend/src/parent/pages/Lobby.tsx`, `frontend/src/parent/components/PairingCodes.tsx`, `frontend/src/parent/components/PlayerCard.tsx`, `frontend/src/parent/App.tsx`, `frontend/src/child/App.tsx`, `frontend/src/child/components/PairScreen.tsx`, `frontend/src/child/components/SeatHeader.tsx`, `frontend/src/child/components/PartyHeader.tsx`, `tests/test_lobby.py`, `tests/test_child_view.py`
 - **Done when:** pytest and vitest pass, including an integration test through the app: add two players, pair two child tokens, `GET /api/child/view` for each returns only that seat in `me`; the party token's view returns both in `party`; typing a character name whose slug is saved in the campaign reuses that character; pressing Start appends `session_started`; a test proves the child view contains no field sourced from a non-approval event.
 - **Depends on:** 3
 
@@ -683,7 +685,7 @@ Appendix lists known transitive dependencies.
 - **Depends on:** 9
 
 ### Step 11: End of session and the next session
-- **Problem:** Implement End session as re-runnable sub-steps: write `summary.md` with the text provider using the `summary` task's model from the settings (a plain event digest if the provider fails), update `campaign.json` `story_so_far`, save characters and avatars to the campaign, delete pictures never approved, revoke the session's child tokens, then append `session_ended` last; a second End is a no-op. A new session in the same campaign offers the saved characters in the lobby and gives the suggester the story so far. Add the Ended page.
+- **Problem:** Implement End session as re-runnable sub-steps: write `summary.md` with the text provider using the `summary` task's model from the settings (a plain event digest if the provider fails), update `campaign.json` `story_so_far`, save characters and avatars to the campaign, delete pictures never approved, revoke the session's child tokens (Step 3 already revokes them in a hook after `session_ended` is appended and only logs a failure: move the revocation before the append and make a failure stop the End so it can be run again), then append `session_ended` last; a second End is a no-op. A new session in the same campaign offers the saved characters in the lobby and gives the suggester the story so far. Add the Ended page.
 - **Type:** code
 - **Status:** pending
 - **Issue:** #11

@@ -19,18 +19,26 @@ from dataclasses import replace
 import uvicorn
 
 from dnd.app import check_startup_bind, create_app
-from dnd.config import load_settings
+from dnd.config import WS_MAX_SIZE_BYTES, load_settings, parse_port
 from dnd.core.bind_guard import EXIT_LAN_BIND_REQUIRES_PIN, BindGuardError
 from dnd.db import db_path, init_db
 
 log = logging.getLogger("dnd.main")
 
 
+def _port_arg(raw: str) -> int:
+    """argparse type for ``--port``: a whole number in 1-65535 (argparse reports the error)."""
+    try:
+        return parse_port(raw, "--port")
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     settings = load_settings()
     parser = argparse.ArgumentParser(prog="dnd", description="dollhouses-and-dragons server")
     parser.add_argument("--host", default=settings.host, help="bind address (default loopback)")
-    parser.add_argument("--port", type=int, default=settings.port, help="port")
+    parser.add_argument("--port", type=_port_arg, default=settings.port, help="port (1-65535)")
     return parser.parse_args(argv)
 
 
@@ -55,7 +63,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     app = create_app(settings, bind_host=settings.host)
     # proxy_headers=False: the peer address must come from the socket, never from
     # X-Forwarded-For (PIN setup is loopback-only and the PIN limiter is keyed by peer address).
-    uvicorn.run(app, host=settings.host, port=settings.port, workers=1, proxy_headers=False)
+    # ws_max_size: uvicorn refuses a larger WebSocket frame (close 1009) before buffering it.
+    uvicorn.run(
+        app,
+        host=settings.host,
+        port=settings.port,
+        workers=1,
+        proxy_headers=False,
+        ws_max_size=WS_MAX_SIZE_BYTES,
+    )
 
 
 if __name__ == "__main__":

@@ -17,17 +17,26 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from dnd.api import auth as auth_api
 from dnd.api import campaigns as campaigns_api
 from dnd.api import sessions as sessions_api
-from dnd.api.host_guard import HostAllowListMiddleware, allowed_hosts, lan_access_warning
-from dnd.clock import Clock, utc_now_iso
+from dnd.api.host_guard import (
+    HostAllowListMiddleware,
+    allowed_hosts,
+    allowed_origins,
+    lan_access_warning,
+)
+from dnd.clock import AuthClock, Clock, utc_now, utc_now_iso
 from dnd.config import Settings, load_settings
-from dnd.core.auth import prune_tokens
+from dnd.core.auth import prune_tokens, revoke_session_tokens
 from dnd.core.bind_guard import check_bind_safe
 from dnd.core.errors import AppError, FrontendNotBuiltError, NotFoundError, error_body
+from dnd.core.pairing import PairRateLimiter, delete_session_codes
 from dnd.core.pin import pin_is_set
 from dnd.core.pin_rate_limit import KeyedPinRateLimiter
+from dnd.core.pubsub import PubSub
 from dnd.db import connect, db_path, init_db
 from dnd.game.engine import Engine
 from dnd.storage.paths import DataPaths, resolve_inside
+from dnd.ws import server as ws_server
+from dnd.ws.heartbeat import heartbeat_config
 
 log = logging.getLogger(__name__)
 
@@ -151,22 +160,43 @@ def prepare_database(bind_host: str | None, database: Path) -> None:
         log.info("removed %d expired or revoked token(s)", pruned)
 
 
+def end_session_auth(database: Path, campaign_id: str, session_id: str) -> None:
+    """Session-ended hook: revoke the session's child tokens and drop its pairing codes."""
+    conn = connect(database)
+    try:
+        tokens = revoke_session_tokens(conn, campaign_id, session_id)
+        delete_session_codes(conn, campaign_id, session_id)
+    finally:
+        conn.close()
+    log.info("session %s/%s ended: revoked %d child token(s)", campaign_id, session_id, tokens)
+
+
 def create_app(
     settings: Settings | None = None,
     clock: Clock = utc_now_iso,
     *,
     bind_host: str | None = None,
+    auth_now: AuthClock = utc_now,
 ) -> FastAPI:
     """Build the app. ``settings`` defaults to :func:`dnd.config.load_settings`.
 
     ``bind_host`` is the address the caller will really bind (``dnd.main`` passes the host it
     hands to uvicorn). When it is ``None`` the bind address cannot be proven, so the lifespan
     refuses to start unless a parent PIN is set (fails closed with ``lan_bind_requires_pin``).
+    ``auth_now`` is the clock for token and pairing-code expiry (tests move it forward).
     """
     settings = settings or load_settings()
     paths = DataPaths(settings.data_dir)
-    engine = Engine(paths, clock=clock)
+    pubsub = PubSub()
+    engine = Engine(paths, clock=clock, pubsub=pubsub)
     database = db_path(paths.data_dir)
+    engine.add_session_ended_hook(lambda cid, sid: end_session_auth(database, cid, sid))
+    hosts = allowed_hosts(
+        settings.port,
+        lan_ip=settings.lan_ip,
+        bind_host=bind_host,
+        dev_port=settings.dev_port,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -186,7 +216,12 @@ def create_app(
         recovered = await asyncio.to_thread(engine.recover_open_sessions)
         if recovered:
             log.info("loaded open session(s): %s", recovered)
-        yield
+        # Producers on other threads publish through pubsub.publish_threadsafe onto this loop.
+        pubsub.bind_loop(asyncio.get_running_loop())
+        try:
+            yield
+        finally:
+            pubsub.bind_loop(None)
 
     # No /docs, /redoc or /openapi.json: they would describe the API to anyone on the network.
     app = FastAPI(
@@ -201,6 +236,13 @@ def create_app(
     app.state.db_path = database
     app.state.bind_host = bind_host
     app.state.pin_limiter = KeyedPinRateLimiter()
+    app.state.pair_limiter = PairRateLimiter()
+    app.state.auth_now = auth_now
+    app.state.pubsub = pubsub
+    # The WebSocket Origin allow-list is derived from the Host allow-list, never kept by hand.
+    app.state.ws_origins = allowed_origins(hosts)
+    app.state.ws_heartbeat = heartbeat_config()
+    app.state.ws_limits = ws_server.ConnectionLimits()
     app.add_exception_handler(AppError, _app_error_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_error_handler)
@@ -208,15 +250,8 @@ def create_app(
     app.include_router(auth_api.router)
     app.include_router(campaigns_api.router)
     app.include_router(sessions_api.router)
+    app.include_router(ws_server.build_router())
     add_frontend_routes(app, settings.frontend_dist)
-    # Runs before every route (and before the frontend pages): DNS-rebinding defense.
-    app.add_middleware(
-        HostAllowListMiddleware,
-        allowed=allowed_hosts(
-            settings.port,
-            lan_ip=settings.lan_ip,
-            bind_host=bind_host,
-            dev_port=settings.dev_port,
-        ),
-    )
+    # Runs before every route, the WebSocket and the frontend pages: DNS-rebinding defense.
+    app.add_middleware(HostAllowListMiddleware, allowed=hosts)
     return app

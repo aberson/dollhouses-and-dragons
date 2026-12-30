@@ -20,6 +20,13 @@ Every load or reload of a handle, from the async paths' worker threads or from t
 :class:`threading.Lock`, the load guard, and re-checks the cache inside it. So a session is
 loaded, and its restart recovery written, exactly once however the calls overlap.
 
+After each append the engine publishes a ``session.state`` signal ``{version}`` (the new
+``seq``) for that session on the pub/sub hub, under the session lock so signals leave in ``seq``
+order. When the event is ``session_ended`` it first cuts off the WebSocket subscribers bound to
+that session (child devices), then, after the lock is released, runs the session-ended hooks
+(``app.py`` registers one that revokes the session's child tokens and pairing codes) in a worker
+thread. A failing hook is logged; the append has already succeeded.
+
 ``session_started`` and ``session_ended`` also update ``session.json`` (status, ``started_at``,
 ``ended_at``). On load, ``session.json`` is reconciled with the log; the log wins.
 
@@ -40,6 +47,7 @@ from typing import Any, Final
 
 from dnd.clock import Clock, utc_now_iso
 from dnd.core.errors import InvalidEventError, SessionAlreadyOpenError, SessionEndedError
+from dnd.core.pubsub import PubSub
 from dnd.game.events import SUGGESTION_KINDS, Event, is_event_type
 from dnd.game.state import STATUS_ENDED, GameState, apply, fold
 from dnd.storage.campaigns import read_campaign
@@ -58,6 +66,8 @@ from dnd.storage.sessions import (
     read_session,
     update_session_record,
 )
+from dnd.ws.envelope import build_envelope
+from dnd.ws.topics import Topic
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +75,8 @@ RESTART_REASON: Final = "restart"
 _SUGGESTION_KIND_SET: Final = frozenset(SUGGESTION_KINDS)
 
 SessionKey = tuple[str, str]
+# Called with ``(campaign_id, session_id)`` in a worker thread after ``session_ended`` is written.
+SessionEndedHook = Callable[[str, str], None]
 
 
 @dataclass
@@ -149,9 +161,13 @@ async def _finish_in_thread[T](fn: Callable[..., T], *args: object) -> T:
 
 
 class Engine:
-    def __init__(self, paths: DataPaths, clock: Clock = utc_now_iso) -> None:
+    def __init__(
+        self, paths: DataPaths, clock: Clock = utc_now_iso, *, pubsub: PubSub | None = None
+    ) -> None:
         self.paths = paths
         self.clock = clock
+        self.pubsub = pubsub
+        self._session_ended_hooks: list[SessionEndedHook] = []
         self._handles: dict[SessionKey, SessionHandle] = {}
         self._locks: dict[SessionKey, asyncio.Lock] = {}
         # Serialises open-session transitions (creating a session) across all campaigns.
@@ -246,11 +262,13 @@ class Engine:
     def open_session(self, campaign_id: str, session_id: str) -> SessionHandle:
         """Return the in-memory handle, loading (and repairing, recovering) it on first use.
 
-        Blocking: it reads (and may write) files, so call it from a worker thread or before the
-        server takes requests (startup recovery, tests); async code uses :meth:`load`. Safe to
-        overlap with :meth:`load` and :meth:`append`: the load goes through the session's load
-        guard, so it never runs twice. A handle waiting for a reload is refreshed here only while
-        no append holds its lock; otherwise that append's successor reloads it under the lock.
+        For startup recovery only (:meth:`recover_open_sessions`, before the server takes
+        requests; tests call it the same way). It blocks and may write files, so no request
+        handler calls it: request handlers read through :meth:`peek_state` and
+        :meth:`current_session_snapshot`, and async code uses :meth:`load` and :meth:`append`.
+        Even so it is safe to overlap with them: the load goes through the session's load guard,
+        so it never runs twice, and a handle waiting for a reload is refreshed here only while no
+        append holds its lock.
         """
         key = (validate_campaign_id(campaign_id), validate_session_id(session_id))
         handle = self._handles.get(key)
@@ -327,6 +345,27 @@ class Engine:
         handle.state = new_state
         handle.last_seq = event.seq
 
+    def add_session_ended_hook(self, hook: SessionEndedHook) -> None:
+        """Run ``hook(campaign_id, session_id)`` (blocking, in a worker thread) after an end."""
+        self._session_ended_hooks.append(hook)
+
+    def _signal(self, key: SessionKey, event: Event) -> None:
+        """Publish the change signal for an appended event (on the loop; never blocks)."""
+        if self.pubsub is None:
+            return
+        if event.type == "session_ended":
+            # Child devices of this session stop receiving before the last signal goes out.
+            self.pubsub.revoke_session(key)
+        envelope = build_envelope(Topic.session_state, {"version": event.seq})
+        self.pubsub.publish(envelope, session=key)
+
+    async def _run_session_ended_hooks(self, key: SessionKey) -> None:
+        for hook in list(self._session_ended_hooks):
+            try:
+                await asyncio.to_thread(hook, *key)
+            except Exception:
+                log.exception("session-ended hook failed for %s/%s", *key)
+
     async def append(
         self, campaign_id: str, session_id: str, event_type: str, data: object
     ) -> Event:
@@ -353,7 +392,10 @@ class Engine:
                     raise error
                 raise asyncio.CancelledError
             self._commit(handle, event, new_state)
-            return event
+            self._signal(key, event)
+        if event.type == "session_ended":
+            await self._run_session_ended_hooks(key)
+        return event
 
     # -- sessions ------------------------------------------------------------------------------
 

@@ -13,6 +13,10 @@ Environment variables (all optional):
 - ``DND_FRONTEND_DIST``: the built frontend served by the app (default ``<repo>/frontend/dist``,
   produced by ``npm run build``). When it does not exist the API still runs and the page routes
   answer 404 ``frontend_not_built``.
+- ``DND_WS_PING_INTERVAL_SEC`` / ``DND_WS_PING_TIMEOUT_SEC``: WebSocket heartbeat cadence
+  (defaults below; read by ``ws/heartbeat.py``).
+
+A port variable that is not a whole number in 1-65535 is refused with a message naming it.
 """
 
 from __future__ import annotations
@@ -43,14 +47,55 @@ MAX_PLAYERS: Final = 8
 MAX_NAME_LENGTH: Final = 100
 
 
+MIN_PORT: Final = 1
+MAX_PORT: Final = 65535
+
+# WebSocket timing (``ws/heartbeat.py``). The server pings every interval; a connection silent
+# for longer than the timeout is closed. The first message (``auth``) must arrive within the
+# auth timeout. Override the first two with ``DND_WS_PING_INTERVAL_SEC`` and
+# ``DND_WS_PING_TIMEOUT_SEC``.
+WS_PING_INTERVAL_DEFAULT_S: Final = 20.0
+WS_PING_TIMEOUT_DEFAULT_S: Final = 30.0
+WS_AUTH_TIMEOUT_S: Final = 5.0
+# The largest WebSocket frame uvicorn will read (``dnd.main`` passes it as ``ws_max_size``), so an
+# unauthenticated peer cannot make the server buffer a multi-megabyte frame. Comfortably above
+# the 4,096-character message cap of ``ws/server.py`` (4 bytes per character at most in UTF-8).
+WS_MAX_SIZE_BYTES: Final = 16 * 1024
+# Connection caps for ``/ws``: sockets that have not yet sent a valid auth message, and all
+# sockets. Over either cap the handshake is refused with close code 1013 (try again later).
+WS_MAX_UNAUTHENTICATED: Final = 16
+WS_MAX_CONNECTIONS: Final = 64
+# One non-loopback peer (keyed like the PIN limiter: IPv4 by address, IPv6 by /64) may hold at
+# most this many unauthenticated sockets, so one LAN device cannot fill the global cap alone.
+WS_MAX_UNAUTHENTICATED_PER_PEER: Final = 4
+# Slots only loopback peers (the parent on the host computer) may use: non-loopback peers
+# together get at most ``WS_MAX_UNAUTHENTICATED - WS_LOOPBACK_RESERVED_UNAUTHENTICATED``
+# unauthenticated sockets and ``WS_MAX_CONNECTIONS - WS_LOOPBACK_RESERVED_CONNECTIONS`` in all;
+# loopback may use the reserve plus any free slot.
+WS_LOOPBACK_RESERVED_UNAUTHENTICATED: Final = 4
+WS_LOOPBACK_RESERVED_CONNECTIONS: Final = 8
+
+
+def parse_port(raw: str, name: str) -> int:
+    """``raw`` as a port number, or ``ValueError`` naming ``name`` (a variable or option)."""
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        raise ValueError(
+            f"{name} must be a port number between {MIN_PORT} and {MAX_PORT}, not {raw!r}"
+        ) from None
+    if not MIN_PORT <= value <= MAX_PORT:
+        raise ValueError(
+            f"{name} must be a port number between {MIN_PORT} and {MAX_PORT}, not {value}"
+        )
+    return value
+
+
 def _int_env(name: str, default: int) -> int:
     raw = os.environ.get(name)
     if raw is None or raw.strip() == "":
         return default
-    value = int(raw)
-    if not 1 <= value <= 65535:
-        raise ValueError(f"{name} must be a port number between 1 and 65535")
-    return value
+    return parse_port(raw, name)
 
 
 def _lan_ip_env(name: str) -> str | None:

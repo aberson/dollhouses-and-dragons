@@ -1,4 +1,9 @@
-"""Auth routes: ``GET /api/auth/status``, ``POST /api/auth/pin/setup`` and ``/pin/login``.
+"""Auth routes: status, PIN setup and login, and child-device pairing.
+
+``GET /api/auth/status``, ``POST /api/auth/pin/setup``, ``POST /api/auth/pin/login``,
+``POST /api/auth/pairing-codes`` (parent token: a code for a seat of the open session) and
+``POST /api/auth/pair`` (no token: trade a code for a child token; rate limited with lockout,
+``core/pairing.py``).
 
 Adapted from the toybox project (MIT), same author. The PIN check order: a lockout wins over
 PIN correctness, a wrong PIN records a failure, a missing stored hash is ``pin_not_set``. One
@@ -11,7 +16,15 @@ headers such as ``X-Forwarded-For``, ``Forwarded``, ``X-Real-IP`` or ``Host`` ar
 ``dnd.main`` starts uvicorn with ``proxy_headers=False`` so uvicorn does not rewrite the peer
 address from them either.
 
-Failed attempts log at WARNING with counts only - never the attempted PIN or the stored hash.
+Failed attempts log at WARNING with counts only - never the attempted PIN or code, the stored
+hash or a pairing code.
+
+Pairing follows the PIN login's order: cancelled codes, the global cap or a lockout win over code
+correctness, a wrong (or used, expired or ended-session) code records a failure against the peer,
+the global cap and the cancel count, and every attempt holds :meth:`PairRateLimiter.attempt` from
+the lock check to the record. When the cancel count is reached every live code is dropped, pairing
+answers 409 ``pair_codes_cancelled`` until the parent issues a new code, and parents get a
+``notices`` message (``level: "warn"``, ``source: "pairing"``) through the hub's thread-safe entry.
 """
 
 from __future__ import annotations
@@ -24,16 +37,32 @@ from typing import Annotated, Final
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from starlette.requests import HTTPConnection
 
-from dnd.api.auth_dep import AuthDb
+from dnd.api.auth_dep import AuthDb, AuthNow, Parent
+from dnd.api.deps import EngineDep
+from dnd.clock import AuthClock
 from dnd.core.auth import TokenScope, issue_token, prune_tokens
 from dnd.core.errors import (
+    NoOpenSessionError,
+    PairCodeInvalidError,
+    PairCodesCancelledError,
+    PairLockedError,
+    PairRateLimitedError,
     PinAlreadySetError,
     PinFormatInvalidError,
     PinInvalidError,
     PinLockedError,
     PinNotSetError,
     PinSetupLoopbackOnlyError,
+)
+from dnd.core.pairing import (
+    PAIR_SEAT_RE,
+    PairRateLimiter,
+    cancel_live_codes,
+    format_time,
+    issue_code,
+    redeem_code,
 )
 from dnd.core.pin import (
     PIN_MAX_LENGTH,
@@ -45,6 +74,9 @@ from dnd.core.pin import (
     verify_pin,
 )
 from dnd.core.pin_rate_limit import KeyedPinRateLimiter, PinRateLimiter, client_key
+from dnd.core.pubsub import PubSub
+from dnd.ws.envelope import build_envelope
+from dnd.ws.topics import Topic, notice_payload
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -53,7 +85,13 @@ _logger = logging.getLogger(__name__)
 # Bodies longer than this are refused by validation before any hashing work. The PIN format rule
 # itself (4-12 ASCII digits) is checked by ``validate_pin_format``.
 _PIN_FIELD_MAX: Final = 64
+# A code body longer than this is refused by validation; any shorter string that is not four
+# digits is a wrong code (and counts against the client's budget).
+_CODE_FIELD_MAX: Final = 16
 UNKNOWN_PEER: Final = "unknown"
+CODES_CANCELLED_NOTICE: Final = (
+    "Pairing codes were cancelled because of repeated wrong codes. Issue new codes to pair devices."
+)
 
 
 class PinBody(BaseModel):
@@ -62,8 +100,20 @@ class PinBody(BaseModel):
     pin: Annotated[StrictStr, Field(max_length=_PIN_FIELD_MAX)]
 
 
-def peer_address(request: Request) -> str:
-    """The socket peer address of this request (never a header)."""
+class SeatBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    seat: Annotated[StrictStr, Field(pattern=PAIR_SEAT_RE.pattern)]
+
+
+class CodeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Annotated[StrictStr, Field(max_length=_CODE_FIELD_MAX)]
+
+
+def peer_address(request: HTTPConnection) -> str:
+    """The socket peer address of this request or WebSocket (never a header)."""
     client = request.client
     if client is None or not client.host:
         return UNKNOWN_PEER
@@ -88,6 +138,15 @@ def get_pin_limiter(request: Request) -> KeyedPinRateLimiter:
 
 
 PinLimiter = Annotated[KeyedPinRateLimiter, Depends(get_pin_limiter)]
+
+
+def get_pair_limiter(request: Request) -> PairRateLimiter:
+    limiter = request.app.state.pair_limiter
+    assert isinstance(limiter, PairRateLimiter)
+    return limiter
+
+
+PairLimiter = Annotated[PairRateLimiter, Depends(get_pair_limiter)]
 
 
 def _seconds_until_unlock_int(seconds: float) -> int:
@@ -131,10 +190,46 @@ def enforce_pin_check(pin: str, conn: sqlite3.Connection, rate_limiter: PinRateL
         raise PinInvalidError(f"wrong PIN; {status.attempts_remaining} attempts remaining")
 
 
-def _sign_in(conn: sqlite3.Connection) -> str:
+def _retry_after(seconds: float) -> dict[str, str]:
+    return {"Retry-After": str(max(1, _seconds_until_unlock_int(seconds)))}
+
+
+def _pair_locked(seconds: float) -> PairLockedError:
+    headers = _retry_after(seconds)
+    return PairLockedError(
+        f"too many wrong codes; try again in {headers['Retry-After']} seconds", headers=headers
+    )
+
+
+def _pair_rate_limited(seconds: float) -> PairRateLimitedError:
+    headers = _retry_after(seconds)
+    return PairRateLimitedError(
+        f"too many wrong codes on this network; try again in {headers['Retry-After']} seconds",
+        headers=headers,
+    )
+
+
+def _codes_cancelled() -> PairCodesCancelledError:
+    return PairCodesCancelledError(
+        "pairing codes were cancelled after repeated wrong codes; ask for a new code"
+    )
+
+
+def _cancel_codes(request: Request, conn: sqlite3.Connection) -> None:
+    """Drop every live code and tell the parent (runs in the threadpool, so publish thread-safe)."""
+    dropped = cancel_live_codes(conn)
+    _logger.warning("pairing codes cancelled after repeated wrong codes (dropped=%d)", dropped)
+    hub = request.app.state.pubsub
+    assert isinstance(hub, PubSub)
+    payload = notice_payload("warn", "pairing", CODES_CANCELLED_NOTICE)
+    hub.publish_threadsafe(build_envelope(Topic.notices, dict(payload)))
+
+
+def _sign_in(conn: sqlite3.Connection, now: AuthClock) -> str:
     """Drop expired and revoked token rows, then issue a parent token."""
-    prune_tokens(conn)
-    return issue_token(conn, TokenScope.parent).token
+    issued_at = now()
+    prune_tokens(conn, now=issued_at)
+    return issue_token(conn, TokenScope.parent, now=issued_at).token
 
 
 @router.get("/status")
@@ -144,7 +239,7 @@ def get_status(conn: AuthDb) -> dict[str, bool]:
 
 
 @router.post("/pin/setup")
-def post_pin_setup(request: Request, body: PinBody, conn: AuthDb) -> dict[str, str]:
+def post_pin_setup(request: Request, body: PinBody, conn: AuthDb, now: AuthNow) -> dict[str, str]:
     """First-run PIN setup, accepted only from the host itself and only while no PIN exists."""
     if not is_loopback_peer(peer_address(request)):
         raise PinSetupLoopbackOnlyError("the PIN can only be set on the host computer")
@@ -158,24 +253,109 @@ def post_pin_setup(request: Request, body: PinBody, conn: AuthDb) -> dict[str, s
         # Another setup request stored a PIN between the check above and this write.
         raise PinAlreadySetError("a parent PIN is already set")
     _logger.info("parent pin set")
-    return {"token": _sign_in(conn)}
+    return {"token": _sign_in(conn, now)}
 
 
 @router.post("/pin/login")
 def post_pin_login(
-    request: Request, body: PinBody, conn: AuthDb, limiter: PinLimiter
+    request: Request, body: PinBody, conn: AuthDb, limiter: PinLimiter, now: AuthNow
 ) -> dict[str, str]:
     """Issue a parent token after verifying the PIN; wrong PINs are rate limited per client."""
     with limiter.attempt(client_key(peer_address(request))) as rate_limiter:
         enforce_pin_check(body.pin, conn, rate_limiter)
         rate_limiter.record_successful_attempt()
-    return {"token": _sign_in(conn)}
+    return {"token": _sign_in(conn, now)}
+
+
+# Plain ``def`` routes: SQLite and the session lookup are blocking, so they run in the threadpool.
+@router.post("/pairing-codes")
+def post_pairing_code(
+    _: Parent,
+    body: SeatBody,
+    conn: AuthDb,
+    engine: EngineDep,
+    limiter: PairLimiter,
+    now: AuthNow,
+) -> dict[str, str]:
+    """A 4-digit code a child device trades for a token bound to ``seat`` of the open session.
+
+    Issuing reopens pairing after a cancellation (:meth:`PairRateLimiter.issuing`); it resets
+    the wrong-code count only when no other code is live.
+    """
+    current = engine.current_session_snapshot()
+    if current is None:
+        raise NoOpenSessionError("no session is open; open one before pairing devices")
+    with limiter.issuing() as issue_round:
+        issued = issue_code(
+            conn, campaign_id=current[0], session_id=current[1], seat=body.seat, now=now()
+        )
+        issue_round.other_live_codes = issued.other_live_codes
+    _logger.info("pairing code issued for seat %s", body.seat)
+    return {"code": issued.code, "expires_at": format_time(issued.expires_at)}
+
+
+@router.post("/pair")
+def post_pair(
+    request: Request,
+    body: CodeBody,
+    conn: AuthDb,
+    engine: EngineDep,
+    limiter: PairLimiter,
+    now: AuthNow,
+) -> dict[str, str]:
+    """Trade a live pairing code for a child token; wrong codes are rate limited with lockout."""
+    open_session = engine.current_session_snapshot
+    with limiter.attempt(client_key(peer_address(request))) as (peer, global_cap):
+        if limiter.codes_cancelled:
+            raise _codes_cancelled()
+        if global_cap.is_locked():
+            raise _pair_rate_limited(global_cap.seconds_until_unlock())
+        if peer.is_locked():
+            raise _pair_locked(peer.seconds_until_unlock())
+        redeemed = redeem_code(
+            conn,
+            body.code,
+            now=now(),
+            session_is_open=lambda cid, sid: open_session() == (cid, sid),
+        )
+        if redeemed is None:
+            status = peer.record_failed_attempt()
+            global_status = global_cap.record_failed_attempt()
+            _logger.warning(
+                "pairing failed (attempts=%d, attempts_remaining=%d, locked=%s, "
+                "network_failures=%d)",
+                status.attempts,
+                status.attempts_remaining,
+                status.locked,
+                global_status.attempts,
+            )
+            if limiter.record_network_failure():
+                _cancel_codes(request, conn)
+            if status.locked:
+                raise _pair_locked(status.seconds_until_unlock)
+            raise PairCodeInvalidError(
+                f"that code did not work; {status.attempts_remaining} attempts remaining"
+            )
+        peer.record_successful_attempt()
+    issued = issue_token(
+        conn,
+        TokenScope.child,
+        campaign_id=redeemed.campaign_id,
+        session_id=redeemed.session_id,
+        seat=redeemed.seat,
+        now=now(),
+    )
+    _logger.info("device paired for seat %s", redeemed.seat)
+    return {"token": issued.token, "seat": redeemed.seat}
 
 
 __all__ = [
     "UNKNOWN_PEER",
+    "CodeBody",
     "PinBody",
+    "SeatBody",
     "enforce_pin_check",
+    "get_pair_limiter",
     "get_pin_limiter",
     "is_loopback_peer",
     "peer_address",

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 
 from dnd import config
@@ -70,6 +70,7 @@ EXEMPT = {
     ("GET", "/api/auth/status"),
     ("POST", "/api/auth/pin/setup"),
     ("POST", "/api/auth/pin/login"),
+    ("POST", "/api/auth/pair"),
 }
 TOKEN_SHAPE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
@@ -625,6 +626,10 @@ def _all_routes(app: Any) -> list[tuple[str, str]]:
     """
     out = []
     for context in iter_route_contexts(app.routes):
+        if isinstance(context.original_route, APIWebSocketRoute):
+            # The one WebSocket route authenticates in its first message (tests/test_ws.py).
+            assert context.path == "/ws", context
+            continue
         assert isinstance(context.original_route, APIRoute), context
         assert context.path is not None
         for method in sorted(context.methods or ()):

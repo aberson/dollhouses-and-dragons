@@ -5,22 +5,21 @@ would leak the family-private API to any device on the LAN. This module
 refuses such configurations at startup, with a stable error code so the
 frontend (and operators) can detect the failure mode.
 
-Adapted from the toybox project (MIT), same author. The PIN check is
-:func:`dnd.core.pin.pin_is_set`. The host check is an exact match against three
-loopback spellings; anything else (``0.0.0.0``, ``::``, a LAN address, an empty
-string, any other name) needs a PIN. A bind address that is not known at all
-(``None``: the app was started by a runner other than ``dnd.main``) also needs a
-PIN, so the guard fails closed.
+Adapted from the toybox project (MIT), same author. The caller passes the PIN
+state (:func:`dnd.core.pin.pin_is_set`). The host check is an exact match against
+the three loopback spellings of :data:`LOOPBACK_HOSTS`, the one loopback-name set
+(``api/host_guard.py`` derives its ``Host`` header forms from it); anything else
+(``0.0.0.0``, ``::``, a LAN address, an empty string, any other name) needs a PIN.
+A bind address that is not known at all (``None``: the app was started by a
+runner other than ``dnd.main``) also needs a PIN, so the guard fails closed.
 """
 
 from __future__ import annotations
 
-import sqlite3
+from typing import Final
 
-from .pin import pin_is_set as _pin_is_set
-
-# Hosts that do not expose the service to the LAN.
-LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+# Hosts that do not expose the service to the LAN: the one loopback-name set of the backend.
+LOOPBACK_HOSTS: Final = frozenset({"127.0.0.1", "localhost", "::1"})
 
 # Process exit status when the guard refuses to start (EX_CONFIG from BSD sysexits).
 EXIT_LAN_BIND_REQUIRES_PIN = 78
@@ -61,21 +60,10 @@ def check_bind_safe(host: str | None, *, pin_set: bool) -> None:
     raise BindGuardError(host)
 
 
-def pin_is_set(conn: sqlite3.Connection) -> bool:
-    """Re-export of :func:`dnd.core.pin.pin_is_set`.
-
-    Kept here so the bind-guard call site in :mod:`dnd.main` only
-    has to import this module: ``check_bind_safe(host, pin_set=pin_is_set(conn))``
-    reads as a single startup invariant.
-    """
-    return _pin_is_set(conn)
-
-
 __all__ = [
     "EXIT_LAN_BIND_REQUIRES_PIN",
     "LOOPBACK_HOSTS",
     "BindGuardError",
     "check_bind_safe",
     "is_loopback",
-    "pin_is_set",
 ]

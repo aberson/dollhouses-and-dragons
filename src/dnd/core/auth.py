@@ -10,7 +10,8 @@ rejects anything that is missing, revoked, or expired.
 Two scopes:
 
 * ``parent`` - issued by ``POST /api/auth/pin/setup`` and ``POST /api/auth/pin/login``
-* ``child`` - issued by pairing; bound to ``campaign_id``, ``session_id`` and ``seat``
+* ``child`` - issued by pairing; bound to ``campaign_id``, ``session_id`` and ``seat``, and
+  revoked (:func:`revoke_session_tokens`) when that session ends
 
 A client sends its token in the :data:`TOKEN_HEADER` request header and nowhere else (the
 frontend's ``shared/api.ts`` mirrors the name; a test compares the two).
@@ -74,6 +75,8 @@ class TokenSubject:
     campaign_id: str | None = None
     session_id: str | None = None
     seat: str | None = None
+    # When the token stops being valid (``None`` only for a subject built by hand).
+    expires_at: datetime | None = None
 
 
 class TokenError(Exception):
@@ -203,6 +206,7 @@ def validate_token(
         campaign_id=row["campaign_id"],
         session_id=row["session_id"],
         seat=row["seat"],
+        expires_at=expires_at,
     )
 
 
@@ -215,6 +219,24 @@ def revoke_token(conn: sqlite3.Connection, token_hash: str, *, now: datetime | N
             (revoked_at, token_hash),
         )
     return cur.rowcount > 0
+
+
+def revoke_session_tokens(
+    conn: sqlite3.Connection,
+    campaign_id: str,
+    session_id: str,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Revoke every live child token bound to a session (it has ended); returns the count."""
+    revoked_at = _isoformat_z(_now(now))
+    with conn:
+        cur = conn.execute(
+            "UPDATE auth_tokens SET revoked_at = ? WHERE scope = ? AND campaign_id = ? "
+            "AND session_id = ? AND revoked_at IS NULL",
+            (revoked_at, TokenScope.child.value, campaign_id, session_id),
+        )
+    return cur.rowcount
 
 
 def prune_tokens(conn: sqlite3.Connection, *, now: datetime | None = None) -> int:
@@ -245,6 +267,7 @@ __all__ = [
     "is_well_formed",
     "issue_token",
     "prune_tokens",
+    "revoke_session_tokens",
     "revoke_token",
     "validate_token",
 ]
