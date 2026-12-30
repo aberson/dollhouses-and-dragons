@@ -1,0 +1,64 @@
+// One parent-only suggestion, timed against the server's absolute expiry.
+import { useEffect, useState } from "react";
+import type { JSX } from "react";
+
+import { ApiError } from "../../shared/api";
+import type { ApiClient } from "../../shared/api";
+import type { Suggestion } from "../../shared/types";
+
+interface ApprovalCardProps {
+  api: ApiClient;
+  sessionId: string;
+  card: Suggestion;
+  onRemoved: (id: string, notice?: string) => void;
+}
+
+export function ApprovalCard({ api, sessionId, card, onRemoved }: ApprovalCardProps): JSX.Element | null {
+  const expires = Date.parse(card.expires_at);
+  const [now, setNow] = useState(Date.now);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function tick(): void {
+      const time = Date.now();
+      setNow(time);
+      const left = expires - time;
+      if (left > 0) timer = setTimeout(tick, left % 1000 || 1000);
+    }
+    tick();
+    return () => clearTimeout(timer);
+  }, [expires]);
+
+  async function approve(): Promise<void> {
+    setBusy(true);
+    setError("");
+    try {
+      await api.post(`/api/sessions/${sessionId}/suggestions/${card.id}/approve`, {});
+      onRemoved(card.id);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 410) {
+        onRemoved(card.id, `${card.title} has expired.`);
+      } else {
+        setError(err instanceof Error ? err.message : "Could not approve suggestion.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const seconds = Math.ceil((expires - now) / 1000);
+  if (!(seconds > 0)) return null;
+  return (
+    <article aria-label={card.title} style={{ border: "1px solid #bbb", borderRadius: 8, padding: 12 }}>
+      <small>{card.kind.replace("_", " ")} | {seconds}s left</small>
+      <h3>{card.title}</h3>
+      <p>{card.detail}</p>
+      {card.choices && <ul>{card.choices.map((choice, index) => <li key={index}>{choice}</li>)}</ul>}
+      <button type="button" disabled={busy} onClick={() => void approve()}>
+        Approve {card.title}
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </article>
+  );
+}

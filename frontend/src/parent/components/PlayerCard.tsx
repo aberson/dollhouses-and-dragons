@@ -8,8 +8,9 @@ import type { FormEvent, JSX } from "react";
 
 import { ApiError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
+import type { PendingImage, Player, SavedCharacter, Suggestion } from "../../shared/types";
 import { AvatarApproval } from "./AvatarApproval";
-import type { PendingImage, Player, SavedCharacter } from "../../shared/types";
+import { SuggestionStrip } from "./SuggestionStrip";
 
 export const CHARACTER_NAME_MAX = 60;
 
@@ -22,6 +23,7 @@ export interface PlayerCardProps {
   player: Player;
   // Saved characters no other seat holds (offered as picks).
   offered: SavedCharacter[];
+  suggestions: Suggestion[];
   paired: boolean;
   // Per-child sessions show a pairing state per seat; a party session pairs one shared screen.
   showPairing: boolean;
@@ -75,6 +77,8 @@ export function PlayerCard(props: PlayerCardProps): JSX.Element {
       <div style={{ margin: "8px 0" }} data-testid={`character-${player.seat}`}>
         {player.name !== null ? `Plays ${player.name}` : "No character yet"}
       </div>
+      <SuggestionStrip api={api} sessionId={sessionId} suggestions={props.suggestions}
+        onChanged={onChanged} />
       {player.name && (
         <AvatarApproval
           key={player.character_id}

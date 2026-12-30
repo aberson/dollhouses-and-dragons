@@ -12,6 +12,7 @@ import type { ApiClient } from "../../shared/api";
 import type { ParentView } from "../../shared/types";
 import { PairingCodes } from "../components/PairingCodes";
 import { CHARACTER_NAME_MAX, PlayerCard } from "../components/PlayerCard";
+import { SteerBox } from "../components/SteerBox";
 
 export const LABEL_MAX = 40;
 
@@ -108,6 +109,7 @@ export function Lobby(props: LobbyProps): JSX.Element {
             campaignId={campaign.id}
             avatarOpen={view.open_avatar_seats?.includes(player.seat) ?? false}
             pending={state.pending_images.filter((image) => image.purpose === "avatar" && image.seat === player.seat)}
+            suggestions={view.suggestions.filter((card) => card.kind === "character" && card.seat === player.seat)}
             offered={freeSaved}
             paired={view.paired_seats.includes(player.seat)}
             showPairing={options.view_mode === "per-child"}
@@ -148,6 +150,8 @@ export function Lobby(props: LobbyProps): JSX.Element {
       ) : (
         <p>Every seat is taken.</p>
       )}
+
+      <SteerBox api={api} sessionId={session.id} />
 
       <PairingCodes
         api={api}

@@ -1,0 +1,49 @@
+// Send a steering note or request a fresh batch with no change to the note.
+import { useState } from "react";
+import type { FormEvent, JSX } from "react";
+
+import type { ApiClient } from "../../shared/api";
+
+interface SteerBoxProps {
+  api: ApiClient;
+  sessionId: string;
+}
+
+export function SteerBox({ api, sessionId }: SteerBoxProps): JSX.Element {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState("");
+
+  async function send(action: "steer" | "suggest-now"): Promise<void> {
+    setBusy(true);
+    setFeedback("");
+    setError("");
+    try {
+      const steer = action === "steer";
+      await api.post(`/api/sessions/${sessionId}/${action}`, steer ? { text: text.trim() } : {});
+      if (steer) setText("");
+      setFeedback(steer ? "Steering note saved." : "Suggestions requested.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send request.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent): void {
+    event.preventDefault();
+    if (text.trim()) void send("steer");
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <label>Steering note <input maxLength={500} value={text} disabled={busy}
+        onChange={(event) => setText(event.target.value)} /></label>{" "}
+      <button type="submit" disabled={busy || !text.trim()}>Send note</button>{" "}
+      <button type="button" disabled={busy} onClick={() => void send("suggest-now")}>Suggest now</button>
+      {feedback && <p role="status">{feedback}</p>}
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}

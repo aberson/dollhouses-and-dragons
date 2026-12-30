@@ -213,12 +213,22 @@ export interface SavedCharacter {
   avatar_url: string | null;
 }
 
+export interface Suggestion {
+  id: string;
+  kind: SuggestionKind;
+  title: string;
+  detail: string;
+  choices?: string[];
+  seat?: string;
+  expires_at: string;
+}
+
 // GET /api/sessions/current (src/dnd/game/views.py build_parent_view).
 export interface ParentView {
   campaign: { id: string; name: string };
   session: { id: string; name: string; options: SessionOptions };
   state: GameState;
-  suggestions: unknown[];
+  suggestions: Suggestion[];
   story_so_far: string;
   saved_characters: SavedCharacter[];
   // Seats (and "party") that have a live child token.

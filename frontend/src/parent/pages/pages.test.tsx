@@ -650,3 +650,79 @@ describe("Play page", () => {
     expect(screen.queryByTestId("pick-p1")).toBeNull();
   });
 });
+
+
+describe("Parent suggestion workflow", () => {
+  it("shows the released card on the suggestions signal and approves it from Play", async () => {
+    const current = playingView();
+    current.suggestions = [{
+      id: "sug-9", kind: "character", title: "Old lobby card", seat: "p1",
+      detail: "A seat name.", expires_at: new Date(Date.now() + 120000).toISOString(),
+    }];
+    const path = "/api/sessions/session-001/suggestions/sug-12/approve";
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, current),
+      ["POST " + path]: () => {
+        current.suggestions = [];
+        return json(200, { version: 14 });
+      },
+    }));
+    render(<ParentApp />);
+    await screen.findByTestId("play-page");
+    expect(screen.queryByText("Old lobby card")).toBeNull();
+    act(() => {
+      sockets[0]!.triggerOpen();
+      sockets[0]!.triggerMessage({ type: "ready" });
+    });
+    await waitFor(() => expect(callsTo(calls, "GET", "/api/sessions/current").length).toBeGreaterThan(1));
+    current.suggestions = [{ id: "sug-12", kind: "scene", title: "Rimpli hill",
+      detail: "The glowberries hum.", expires_at: new Date(Date.now() + 120000).toISOString() }];
+    act(() => sockets[0]!.triggerMessage({ topic: "suggestions", schema_version: 1,
+      ts: new Date().toISOString(), payload: { visible: current.suggestions } }));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve Rimpli hill" }));
+    expect(bodies(calls, "POST", path)).toEqual([{}]);
+    expect(screen.queryByRole("article", { name: "Rimpli hill" })).toBeNull();
+  });
+
+  it("puts a character suggestion on its seat in the lobby", async () => {
+    const current = makeView({}, [player("p1", "Child A"), player("p2", "Child B")]);
+    current.suggestions = [{ id: "sug-8", kind: "character", title: "Zimbrel", seat: "p2",
+      detail: "A tinkerer.", expires_at: new Date(Date.now() + 120000).toISOString() }];
+    fakeServer(signedInRoutes({ "GET /api/sessions/current": () => json(200, current) }));
+    render(<ParentApp />);
+    const first = await screen.findByTestId("player-card-p1");
+    const second = screen.getByTestId("player-card-p2");
+    expect(within(first).queryByRole("button", { name: "Approve Zimbrel" })).toBeNull();
+    expect(within(second).getByRole("button", { name: "Approve Zimbrel" })).toBeTruthy();
+  });
+
+  it("keeps a failed steering note for retry, clears it on success and can request without a note", async () => {
+    const current = playingView();
+    let fail = true;
+    const base = "/api/sessions/session-001";
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, current),
+      ["POST " + base + "/steer"]: () => fail ? apiError(503, "try_again") : json(200, { version: 5 }),
+      ["POST " + base + "/suggest-now"]: () => json(200, { version: 5 }),
+    }));
+    render(<ParentApp />);
+    const user = userEvent.setup();
+    const input = await screen.findByRole<HTMLInputElement>("textbox", { name: "Steering note" });
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send note" });
+    expect(send.disabled).toBe(true);
+    await user.type(input, "  Keep the glimfin friendly  ");
+    await user.click(send);
+    expect(input.value).toBe("  Keep the glimfin friendly  ");
+    expect(screen.getByText("try_again message")).toBeTruthy();
+    fail = false;
+    await user.click(send);
+    expect(input.value).toBe("");
+    expect(bodies(calls, "POST", base + "/steer")).toEqual([
+      { text: "Keep the glimfin friendly" }, { text: "Keep the glimfin friendly" },
+    ]);
+    await user.type(input, "Unsaved idea");
+    await user.click(screen.getByRole("button", { name: "Suggest now" }));
+    expect(input.value).toBe("Unsaved idea");
+    expect(bodies(calls, "POST", base + "/suggest-now")).toEqual([{}]);
+  });
+});

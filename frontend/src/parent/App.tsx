@@ -18,8 +18,9 @@ import type { WsClientOptions } from "../shared/wsClient";
 import { addNotice, Notices, parseNotice } from "./components/Notices";
 import type { NoticeItem } from "./components/Notices";
 import { PinLogin } from "./components/PinLogin";
-import { TranscriptPane } from "./components/TranscriptPane";
 import { PinSetup } from "./components/PinSetup";
+import { SettingsPanel } from "./components/SettingsPanel";
+import { TranscriptPane } from "./components/TranscriptPane";
 import { Lobby } from "./pages/Lobby";
 import { Play } from "./pages/Play";
 import { Setup } from "./pages/Setup";
@@ -97,7 +98,11 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
     const client = makeWs({
       getToken: () => api.tokens.get(),
       onEnvelope: (envelope) => {
-        if (envelope.topic === "session.state" || envelope.topic === "images.pending") reload();
+        if (
+          envelope.topic === "session.state" ||
+          envelope.topic === "images.pending" ||
+          envelope.topic === "suggestions"
+        ) reload();
         if (envelope.topic === "transcript" || envelope.topic === "notices") refreshTranscript();
         if (envelope.topic === "notices") {
           const notice = parseNotice(envelope.payload);
@@ -118,8 +123,15 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   // A failed refresh keeps the page that is showing (and anything typed into it) and says so
   // above it; the next signal or change tries again. Only a first load that fails has no page.
   const page: SessionPage = view === undefined && error !== null ? "error" : pageFor(view);
+  const sessionKey = view ? view.campaign.id + "/" + view.session.id : "setup";
   const banner = (
     <>
+      <SettingsPanel
+        key={"settings/" + sessionKey}
+        api={api}
+        sessionOpen={!!view}
+        onSaved={refreshTranscript}
+      />
       {view && view.session.options.whisper && (
         <TranscriptPane key={view.campaign.id + "/" + view.session.id} api={api}
           sid={view.session.id} revision={transcriptRevision} />
@@ -152,14 +164,14 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
       return (
         <>
           {banner}
-          <Lobby api={api} view={view!} onChanged={reload} />
+          <Lobby key={sessionKey} api={api} view={view!} onChanged={reload} />
         </>
       );
     case "play":
       return (
         <>
           {banner}
-          <Play api={api} view={view!} onChanged={reload} />
+          <Play key={sessionKey} api={api} view={view!} onChanged={reload} />
         </>
       );
   }

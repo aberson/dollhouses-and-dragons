@@ -13,6 +13,8 @@ import { ActionSetEditor, seatName } from "../components/ActionSetEditor";
 import { PendingPictures } from "../components/PendingPictures";
 import { PicksPanel } from "../components/PicksPanel";
 import { StatePanel } from "../components/StatePanel";
+import { SteerBox } from "../components/SteerBox";
+import { SuggestionStrip } from "../components/SuggestionStrip";
 
 export interface PlayProps {
   api: ApiClient;
@@ -28,6 +30,16 @@ export function Play(props: PlayProps): JSX.Element {
       <h1 style={{ fontSize: 24 }}>
         Playing: {campaign.name}, {session.name}
       </h1>
+      <section aria-label="Suggestions">
+        <h2>Suggestions</h2>
+        <SuggestionStrip
+          api={api}
+          sessionId={session.id}
+          suggestions={view.suggestions.filter((card) => card.kind !== "character")}
+          onChanged={onChanged}
+        />
+        <SteerBox api={api} sessionId={session.id} />
+      </section>
       <ul
         data-testid="play-players"
         style={{ display: "flex", gap: 16, listStyle: "none", padding: 0 }}
