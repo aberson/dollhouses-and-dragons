@@ -678,7 +678,7 @@ Appendix lists known transitive dependencies.
 ### Step 10: Suggestion strip and steering on the parent page
 - **Problem:** Facts from Step 9 for this page: "suggest now" forces one call even when nothing new has arrived; pausing suggestions drops unreleased cards and ignores a late reply, cards already shown keep their expiry, and after un-pausing no new batch comes until something new is said or "suggest now" is pressed (say so near the pause switch); `GET /api/settings` returns the values with their floors, ceilings and the model choice list. Build the suggestion strip (cards appear as they are released, show a countdown, vanish at expiry, one tap approves), a "suggest now" button, the lobby's character-name suggestion on the player card, the steering note box, and the settings panel (sliders or steppers bounded by the limits the server returns, pause switches, and a provider and model picker per text task).
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-30)
 - **Issue:** #10
 - **Flags:** --reviewers code --isolation worktree
 - **Produces:** the parent approves suggestions and steers from the Play page.
