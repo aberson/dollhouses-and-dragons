@@ -8,12 +8,15 @@ import type { FormEvent, JSX } from "react";
 
 import { ApiError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
-import type { Player, SavedCharacter } from "../../shared/types";
+import { AvatarApproval } from "./AvatarApproval";
+import type { PendingImage, Player, SavedCharacter } from "../../shared/types";
 
 export const CHARACTER_NAME_MAX = 60;
 
 export interface PlayerCardProps {
   api: ApiClient;
+  campaignId: string;
+  pending: PendingImage[];
   sessionId: string;
   player: Player;
   // Saved characters no other seat holds (offered as picks).
@@ -71,6 +74,17 @@ export function PlayerCard(props: PlayerCardProps): JSX.Element {
       <div style={{ margin: "8px 0" }} data-testid={`character-${player.seat}`}>
         {player.name !== null ? `Plays ${player.name}` : "No character yet"}
       </div>
+      {player.name && (
+        <AvatarApproval
+          key={player.character_id}
+          api={api}
+          campaignId={props.campaignId}
+          sessionId={sessionId}
+          player={player}
+          pending={props.pending}
+          onChanged={onChanged}
+        />
+      )}
       <form onSubmit={submit}>
         <label htmlFor={`character-input-${player.seat}`}>Character name</label>{" "}
         <input

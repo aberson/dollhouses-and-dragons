@@ -44,6 +44,8 @@ class GameState:
     pending_images: list[dict[str, Any]] = field(default_factory=list)
     action_set: dict[str, Any] | None = None
     steer_notes: list[str] = field(default_factory=list)
+    last_picture_subject: tuple[object, ...] | None = None
+    avatar_characters: dict[str, str] = field(default_factory=dict)
     open_jobs: list[str] = field(default_factory=list)
     # job_id -> {"purpose", "seat"} for requested pictures that have no result yet.
     jobs: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -53,6 +55,15 @@ class GameState:
     # Every picture rejected in this session (fold-internal): its file is deleted, so a later
     # result with the same content is refused rather than offered with no file behind it.
     rejected_images: list[str] = field(default_factory=list)
+
+    def picture_subject(self) -> tuple[object, ...]:
+        return (
+            self.scene,
+            self.activity,
+            [p["name"] for p in self.players],
+            self.npcs,
+            self.enemies,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """The client-facing shape (section 3 of the plan)."""
@@ -119,6 +130,8 @@ def _character_set(state: GameState, event: Event) -> None:
     player = _find_player(state, _text(event.data, "seat"))
     if player is None:
         return
+    if player["character_id"] != _opt_text(event.data, "character_id"):
+        player["avatar_image_id"] = None
     player["character_id"] = _opt_text(event.data, "character_id")
     player["name"] = _opt_text(event.data, "name")
 
@@ -198,6 +211,12 @@ def _image_requested(state: GameState, event: Event) -> None:
         "purpose": _text(event.data, "purpose") or "scene",
         "seat": _opt_text(event.data, "seat"),
     }
+    if state.jobs[job_id]["purpose"] == "scene":
+        state.last_picture_subject = copy.deepcopy(state.picture_subject())
+    elif state.jobs[job_id]["purpose"] == "avatar":
+        player = _find_player(state, _text(event.data, "seat"))
+        if player is not None:
+            state.jobs[job_id]["character_id"] = player["character_id"]
     state.open_jobs.append(job_id)
 
 
@@ -213,6 +232,8 @@ def _image_ready(state: GameState, event: Event) -> None:
     image_id = _text(event.data, "image_id")
     if meta is None or not image_id:
         return
+    if meta.get("character_id"):
+        state.avatar_characters[image_id] = meta["character_id"]
     state.pending_images.append(
         {"image_id": image_id, "purpose": meta["purpose"], "seat": meta["seat"]}
     )
@@ -225,6 +246,7 @@ def _image_failed(state: GameState, event: Event) -> None:
 def _take_pending(state: GameState, image_id: str) -> dict[str, Any] | None:
     for pending in state.pending_images:
         if pending["image_id"] == image_id:
+            state.avatar_characters.pop(image_id, None)
             state.pending_images.remove(pending)
             return pending
     return None

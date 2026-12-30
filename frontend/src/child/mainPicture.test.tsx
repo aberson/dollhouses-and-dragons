@@ -135,3 +135,20 @@ describe("MainPicture", () => {
     expect(urls.live()).toEqual([]);
   });
 });
+
+it.each(["per-child", "party"] as const)("fetches the approved %s avatar with the child token", async (mode) => {
+  const seat = { seat: "p1", name: "Brumplefin", avatar_url: URL_B };
+  const current = childView({
+    view_mode: mode,
+    me: mode === "per-child" ? seat : null,
+    party: mode === "party" ? [seat] : [],
+  });
+  const calls = fakeServer({
+    "GET /api/child/view": () => json(200, current),
+    [`GET ${URL_B}`]: () => picture(),
+  });
+  render(<ChildApp />);
+  const image = await screen.findByRole("img", { name: "Brumplefin" });
+  expect(image.getAttribute("src")).toBe("blob:fake-1");
+  expect(callsTo(calls, "GET", URL_B)[0]!.headers.get("X-Dnd-Token")).toBe(CHILD_TOKEN);
+});

@@ -26,14 +26,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Final
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from dnd.api.auth_dep import Parent, require_parent
 from dnd.api.deps import EngineDep
+from dnd.api.images import ImageJobsDep
 from dnd.api.sessions import SessionId, open_session_key
 from dnd.config import MAX_PLAYERS
 from dnd.core.errors import (
+    AppError,
     CharacterTakenError,
     InvalidNameError,
     PlayersFullError,
@@ -44,6 +46,7 @@ from dnd.game.engine import Engine
 from dnd.game.state import GameState
 from dnd.game.views import find_player
 from dnd.storage.campaigns import base_slug, id_candidates, list_characters
+from dnd.storage.images import BadPictureError, downscale_to_jpeg
 from dnd.storage.paths import CHARACTER_FALLBACK_ID, validate_seat
 from dnd.storage.sessions import read_session
 
@@ -223,6 +226,32 @@ async def post_character(
         ),
     )
     return {"version": events[-1].seq}
+
+
+@router.post("/{sid}/players/{seat}/avatar", status_code=status.HTTP_202_ACCEPTED)
+async def post_avatar(
+    session_id: SessionId,
+    seat: Seat,
+    _: Parent,
+    engine: EngineDep,
+    jobs: ImageJobsDep,
+    reference: UploadFile | None = None,
+) -> dict[str, Any]:
+    cid, sid = await asyncio.to_thread(open_session_key, engine, session_id)
+    jpeg = None
+    if reference is not None:
+        limit = 15 * 1024 * 1024
+        data = await reference.read(limit + 1)
+        if len(data) > limit:
+            raise AppError("Reference exceeds 15 MB", code="reference_too_large", status=413)
+        try:
+            jpeg = await asyncio.to_thread(downscale_to_jpeg, data, max_edge=512)
+        except BadPictureError as exc:
+            raise AppError(
+                "Use a PNG, JPEG or WebP image", code="invalid_reference", status=415
+            ) from exc
+    event = await jobs.request_avatar(cid, sid, seat, jpeg)
+    return {"job_id": event.data["job_id"], "version": event.seq}
 
 
 __all__ = [

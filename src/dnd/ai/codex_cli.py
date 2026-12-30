@@ -37,6 +37,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import sys
 import threading
 from dataclasses import dataclass
@@ -54,7 +55,7 @@ from dnd.ai.providers import (
     ImageProviderError,
 )
 from dnd.config import CODEX_IMAGE_TIMEOUT_S
-from dnd.storage.images import sniff_image_type
+from dnd.storage.images import read_picture_bytes, sniff_image_type
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +76,7 @@ _PICTURE_SUFFIXES: Final = (".png", ".jpg", ".jpeg", ".webp")
 MAX_PATH_TOKEN_CHARS: Final = 1024
 # At most this many distinct candidate paths are checked per job (one picture per job).
 MAX_GENERATED_PATHS: Final = 50
+REFERENCE_FILENAME: Final = "reference.jpg"
 # Characters that end a path inside a token (quotes, shell syntax, wildcards).
 _PATH_STOP_CHARS: Final = frozenset("\"'<>|*?`")
 _PATH_TRAILING_PUNCTUATION: Final = ".,;:)]}"
@@ -96,7 +98,7 @@ def codex_home() -> Path:
     return Path(raw) if raw else Path.home() / ".codex"
 
 
-def build_command(executable: str, job_dir: Path) -> list[str]:
+def build_command(executable: str, job_dir: Path, *, reference: bool = False) -> list[str]:
     """The argument list for one picture job (the prompt goes on standard input)."""
     return [
         executable,
@@ -107,6 +109,7 @@ def build_command(executable: str, job_dir: Path) -> list[str]:
         "workspace-write",
         "-C",
         str(job_dir),
+        *(["-i", REFERENCE_FILENAME] if reference else []),
         "-",
     ]
 
@@ -121,8 +124,17 @@ def _is_inside(path: Path, folder: Path) -> bool:
 def find_job_picture(job_dir: Path) -> Path | None:
     """The picture the tool wrote inside ``job_dir`` (never a path outside it), or ``None``."""
     expected = job_dir / OUTPUT_FILENAME
-    if expected.is_file() and not expected.is_symlink() and _is_inside(expected, job_dir):
-        return expected
+    # Resolving the file itself can fail while a Windows writer holds it. The direct child
+    # of this job directory must be a regular file, never a reparse point.
+    try:
+        info = expected.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        if stat.S_ISREG(info.st_mode) and not reparse:
+            read_picture_bytes(expected, 16)
+            return expected
     found: list[tuple[float, Path]] = []
     for root, dirs, files in os.walk(job_dir, followlinks=False):
         dirs[:] = [
@@ -130,14 +142,17 @@ def find_job_picture(job_dir: Path) -> Path | None:
         ]
         for name in files:
             path = Path(root) / name
+            if path == job_dir / REFERENCE_FILENAME:
+                continue
             if path.is_symlink() or not path.is_file() or not _is_inside(path, job_dir):
                 continue
             if path.suffix.lower() not in _PICTURE_SUFFIXES:
                 continue
             try:
-                with path.open("rb") as handle:
-                    head = handle.read(16)
+                head = read_picture_bytes(path, 16)
                 mtime = path.stat().st_mtime
+            except PermissionError:
+                raise
             except OSError:
                 continue
             if sniff_image_type(head) is not None:
@@ -289,7 +304,9 @@ class CodexImageProvider:
             raise ImageProviderError(
                 REASON_TOOL_FAILED, "the job folder or tool path has characters cmd.exe would read"
             )
-        command = build_command(executable, folder)
+        command = build_command(
+            executable, folder, reference=(folder / REFERENCE_FILENAME).is_file()
+        )
         self.last_command = command
         self.last_removed_copies = None
         try:
@@ -309,7 +326,12 @@ class CodexImageProvider:
             raise ImageProviderError(
                 REASON_TOOL_FAILED, f"the picture tool exited with status {result.returncode}"
             )
-        picture = find_job_picture(folder)
+        try:
+            picture = find_job_picture(folder)
+        except PermissionError as exc:
+            raise ImageProviderError(
+                REASON_NO_PICTURE, f"{exc}; {describe_job_dir(folder)}"
+            ) from exc
         if picture is None:
             contents = describe_job_dir(folder)
             log.warning("codex exec made no usable picture: %s", contents)

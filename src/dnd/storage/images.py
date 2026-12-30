@@ -30,6 +30,7 @@ import io
 import logging
 import os
 import secrets
+import subprocess
 import time
 from pathlib import Path
 from typing import Final
@@ -80,9 +81,60 @@ def image_id_for(jpeg: bytes) -> str:
     return image_id
 
 
+def _denied_details(path: Path) -> str:
+    if os.name != "nt":
+        return f"owner={path.stat().st_uid}; read access denied"
+    try:
+        owner = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-Acl -LiteralPath $env:DND_DIAGNOSTIC_FILE).Owner",
+            ],
+            env={**os.environ, "DND_DIAGNOSTIC_FILE": str(path)},
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=2,
+            check=False,
+        )
+        acl = subprocess.run(
+            ["icacls.exe", str(path)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=2,
+            check=False,
+        )
+        details = f"owner={owner.stdout.strip()}; read access denied; ACL={acl.stdout.strip()}"
+        return details.replace(str(Path.home()), "%USERPROFILE%")
+    except (OSError, subprocess.TimeoutExpired):
+        return "read access denied; owner/ACL unavailable"
+
+
+def read_picture_bytes(path: Path, size: int) -> bytes:
+    """A tool or scanner can briefly keep a newly generated file open exclusively."""
+    waited = 0.0
+    delays = (0.1, 0.2, 0.4, 0.8, 1.5, 2.0)
+    for attempt in range(len(delays) + 1):
+        try:
+            with path.open("rb") as handle:
+                return handle.read(size)
+        except PermissionError as exc:
+            if attempt == len(delays):
+                raise PermissionError(
+                    f"{path.name}: denied after {waited:g}s; {_denied_details(path)}"
+                ) from exc
+            delay = delays[attempt]
+            time.sleep(delay)
+            waited += delay
+    raise AssertionError("unreachable")
+
+
 def _read_capped(source: Path) -> bytes:
-    with source.open("rb") as handle:
-        data = handle.read(MAX_SOURCE_IMAGE_BYTES + 1)
+    data = read_picture_bytes(source, MAX_SOURCE_IMAGE_BYTES + 1)
     if len(data) > MAX_SOURCE_IMAGE_BYTES:
         raise BadPictureError("too_large", f"the picture is over {MAX_SOURCE_IMAGE_BYTES} bytes")
     return data
@@ -168,7 +220,7 @@ def store_picture(source: Path, images_dir: Path, *, max_edge: int = SCENE_IMAGE
         jpeg = downscale_to_jpeg(data, max_edge=max_edge)
         return write_picture(images_dir, jpeg)
     finally:
-        with contextlib.suppress(FileNotFoundError):
+        with contextlib.suppress(FileNotFoundError, PermissionError):
             source.unlink()
 
 

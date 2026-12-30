@@ -312,3 +312,42 @@ describe("Notices", () => {
     expect(list.map((n) => n.id)).toEqual([4, 5, 6, 7, 8]);
   });
 });
+
+it("uploads the selected avatar reference and approves or redoes the lobby preview", async () => {
+  const user = userEvent.setup();
+  const portrait = { image_id: IMG_A, purpose: "avatar" as const, seat: "p1" };
+  const current = view([]);
+  current.state.status = "lobby";
+  const upload = "/api/sessions/session-001/players/p1/avatar";
+  const decision = `/api/sessions/session-001/images/${IMG_A}`;
+  const calls = fakeServer(routes({
+    "GET /api/sessions/current": () => json(200, current),
+    [`POST ${upload}`]: () => {
+      current.state.pending_images = [portrait];
+      return json(202, { job_id: "job-7", version: 7 });
+    },
+    [`GET ${FILES}/${IMG_A}`]: () => picture(),
+    [`POST ${decision}/reject`]: () => json(200, { version: 8 }),
+    [`POST ${decision}/approve`]: () => {
+      current.state.pending_images = [];
+      current.state.players[0]!.avatar_image_id = IMG_A;
+      return json(200, { version: 10 });
+    },
+  }));
+  render(<ParentApp />);
+  const input = await screen.findByLabelText(/Reference picture/);
+  const file = new File(["reference"], "sketch.png", { type: "image/png" });
+  await user.upload(input, file);
+  await user.click(screen.getByRole("button", { name: "Make avatar" }));
+  const redo = await screen.findByRole("button", { name: "Redo avatar" });
+  const first = callsTo(calls, "POST", upload)[0]!;
+  expect((first.body as FormData).get("reference")).toBe(file);
+  expect(first.headers.get("X-Dnd-Token")).toBe(TOKEN);
+  expect(first.headers.has("Content-Type")).toBe(false);
+  await user.click(redo);
+  await waitFor(() => expect(callsTo(calls, "POST", upload)).toHaveLength(2));
+  expect(callsTo(calls, "POST", `${decision}/reject`)).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Approve avatar" }));
+  const approved = await screen.findByAltText("Approved avatar");
+  expect(approved.getAttribute("src")).toMatch(/^blob:/);
+});

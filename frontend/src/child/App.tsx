@@ -135,9 +135,9 @@ function ChildScreen(props: ChildScreenProps): JSX.Element {
   return (
     <div data-testid="child-view" data-view-mode={view.view_mode} style={{ minHeight: "100vh" }}>
       {view.view_mode === "party" ? (
-        <PartyHeader seats={view.party} />
+        <PartyHeader api={api} seats={view.party} />
       ) : (
-        view.me !== null && <SeatHeader seat={view.me} />
+        view.me !== null && <SeatHeader api={api} seat={view.me} />
       )}
       {error !== null && (
         <p role="status" style={{ fontSize: 22, textAlign: "center" }}>

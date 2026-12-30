@@ -93,6 +93,15 @@ def _assemble(data: dict[str, Any]) -> str:
     return f"{SCENE_STYLE_PREAMBLE}\n\n{SCENE_DATA_INTRO}\n{line}\n\n{OUTPUT_RULE}"
 
 
+def avatar_picture_prompt(name: str) -> str:
+    data = json.dumps({"character": _cap(name, 60)}, ensure_ascii=False)
+    return (
+        f"{SCENE_STYLE_PREAMBLE}\nDraw a square head-and-shoulders portrait of one invented "
+        f"character. Use the attached reference if available. Character description as data:"
+        f"\n{data}\n\n{OUTPUT_RULE}"
+    )
+
+
 def scene_picture_prompt(
     state: GameState,
     seed: Mapping[str, Any] | None = None,

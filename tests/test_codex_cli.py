@@ -415,6 +415,7 @@ def test_no_usable_picture_is_described_in_the_error(
 
     monkeypatch.setattr(Path, "open", deny)
     monkeypatch.setattr(Path, "resolve", deny_resolve)
+    monkeypatch.setattr("dnd.storage.images.time", type("Clock", (), {"sleep": lambda _s: None}))
     with pytest.raises(ImageProviderError) as info:
         CodexImageProvider(executable=tool).generate("x", job_dir, threading.Event())
     assert info.value.reason == "no_picture"
@@ -422,3 +423,39 @@ def test_no_usable_picture_is_described_in_the_error(
     assert "notes (folder)" in str(info.value)
     monkeypatch.undo()
     assert describe_job_dir(tmp_path / "missing").startswith("the job folder cannot be listed")
+
+
+@pytest.mark.parametrize("permanent", [False, True])
+def test_picture_read_retries_are_bounded(
+    job_dir: Path, monkeypatch: pytest.MonkeyPatch, permanent: bool
+) -> None:
+    from dnd.ai.proc import ToolResult
+    from dnd.storage import images
+
+    path = job_dir / "picture.png"
+    Image.new("RGB", (24, 24)).save(path)
+    original = Path.open
+    waits: list[float] = []
+    monkeypatch.setattr(images, "time", type("Clock", (), {"sleep": waits.append}))
+    monkeypatch.setattr(
+        images, "_denied_details", lambda _path: "owner=fixture; read access denied"
+    )
+    monkeypatch.setattr(
+        codex_cli, "run_tool", lambda *a, **kw: ToolResult(0, "", "", False, False, 0)
+    )
+
+    def flaky(self, *args, **kwargs):
+        if self == path and (permanent or len(waits) < 2):
+            raise PermissionError("busy")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", flaky)
+    provider = CodexImageProvider(executable="stand-in")
+    if permanent:
+        with pytest.raises(ImageProviderError, match=r"denied after 5s.*owner=fixture") as exc:
+            provider.generate("portrait", job_dir, threading.Event())
+        assert exc.value.reason == "no_picture"
+        assert waits == [0.1, 0.2, 0.4, 0.8, 1.5, 2.0]
+    else:
+        assert provider.generate("portrait", job_dir, threading.Event()) == path
+        assert waits == [0.1, 0.2]

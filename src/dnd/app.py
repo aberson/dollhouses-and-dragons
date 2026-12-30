@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Final
 
@@ -25,6 +25,7 @@ from dnd.api import images as images_api
 from dnd.api import play as play_api
 from dnd.api import players as players_api
 from dnd.api import sessions as sessions_api
+from dnd.api import settings as settings_api
 from dnd.api.host_guard import (
     HostAllowListMiddleware,
     allowed_hosts,
@@ -244,10 +245,14 @@ def create_app(
             log.info("removed %d leftover picture job folder(s) or staging file(s)", leftovers)
         # Producers on other threads publish through pubsub.publish_threadsafe onto this loop.
         pubsub.bind_loop(asyncio.get_running_loop())
+        timer = asyncio.create_task(image_jobs.run_timer())
         try:
             yield
         finally:
             # Kill running picture tools (whole process trees) before the loop goes away.
+            timer.cancel()
+            with suppress(asyncio.CancelledError):
+                await timer
             await image_jobs.shutdown()
             pubsub.bind_loop(None)
 
@@ -279,6 +284,7 @@ def create_app(
     app.include_router(auth_api.router)
     app.include_router(campaigns_api.router)
     app.include_router(sessions_api.router)
+    app.include_router(settings_api.router)
     app.include_router(players_api.router)
     app.include_router(play_api.router)
     app.include_router(child_api.router)

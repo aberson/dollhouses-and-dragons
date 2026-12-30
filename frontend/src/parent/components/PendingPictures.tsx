@@ -34,7 +34,7 @@ interface PictureProps {
   testId: string;
 }
 
-function Picture(props: PictureProps): JSX.Element {
+export function Picture(props: PictureProps): JSX.Element {
   const { url, error } = useObjectUrl(props.api, props.path);
   if (url === null) {
     return (
@@ -72,6 +72,9 @@ function PendingCard(props: PendingCardProps): JSX.Element {
     setError(null);
     try {
       await api.post<VersionResponse>(`/api/sessions/${sessionId}/images/${id}/${action}`, {});
+      if (action === "reject" && picture.purpose === "avatar") {
+        await api.request(`/api/sessions/${sessionId}/players/${picture.seat}/avatar`, { method: "POST" });
+      }
       onChanged();
     } catch (err) {
       setError(message(err, DECISION_ERRORS, `could not ${action} the picture`));
@@ -106,7 +109,7 @@ function PendingCard(props: PendingCardProps): JSX.Element {
           disabled={busy}
           onClick={() => void decide("reject")}
         >
-          Reject (delete)
+          {picture.purpose === "avatar" ? "Redo avatar" : "Reject (delete)"}
         </button>
       </div>
       {error !== null && (

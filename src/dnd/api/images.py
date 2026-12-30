@@ -32,6 +32,7 @@ from dnd.api.deps import EngineDep
 from dnd.api.sessions import SessionId, open_session_key
 from dnd.core.errors import ImageNotPendingError
 from dnd.game.state import GameState
+from dnd.game.views import find_player
 from dnd.storage.images import delete_picture
 from dnd.storage.paths import validate_image_id
 
@@ -64,7 +65,24 @@ def _require_pending(state: GameState, image_id: str) -> None:
 
 def decide_approve(state: GameState, image_id: str) -> Sequence[tuple[str, object]]:
     _require_pending(state, image_id)
-    return [("image_approved", {"image_id": image_id})]
+    events: list[tuple[str, object]] = [("image_approved", {"image_id": image_id})]
+    pending = next(p for p in state.pending_images if p["image_id"] == image_id)
+    if pending["purpose"] == "avatar":
+        seat = pending["seat"]
+        player = find_player(state, seat)
+        if (
+            not player
+            or not player["character_id"]
+            or player["character_id"] != state.avatar_characters.get(image_id)
+        ):
+            raise ImageNotPendingError("The character changed. Redo this avatar.")
+        events.append(
+            (
+                "avatar_approved",
+                {"seat": seat, "character_id": player["character_id"], "image_id": image_id},
+            )
+        )
+    return events
 
 
 def decide_reject(

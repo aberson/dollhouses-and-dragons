@@ -1,8 +1,9 @@
-// The top of a child's own screen: the avatar top left (a placeholder with the character's
-// initials until approved avatars arrive in Step 7) and the character name top middle.
+// Show an approved avatar beside the character name, or initials while waiting.
 
 import type { JSX } from "react";
 
+import { useObjectUrl } from "../../shared/useObjectUrl";
+import type { ApiClient } from "../../shared/api";
 import type { ChildSeat } from "../../shared/types";
 
 // Up to two capital letters from the name's words; "?" while the seat has no character yet.
@@ -17,13 +18,20 @@ export function initials(name: string | null): string {
 }
 
 export interface AvatarProps {
-  name: string | null;
+  api: ApiClient;
+  seat: ChildSeat;
   size: number;
   testId: string;
 }
 
-export function AvatarPlaceholder(props: AvatarProps): JSX.Element {
-  const { name, size, testId } = props;
+export function SeatAvatar(props: AvatarProps): JSX.Element {
+  const { api, seat, size, testId } = props;
+  const { url } = useObjectUrl(api, seat.avatar_url);
+  const name = seat.name;
+  if (url) {
+    return <img src={url} alt={name ?? "Avatar"} width={size} height={size}
+      style={{ borderRadius: "50%", objectFit: "cover" }} data-testid={testId} />;
+  }
   return (
     <div
       data-testid={testId}
@@ -48,6 +56,7 @@ export function AvatarPlaceholder(props: AvatarProps): JSX.Element {
 }
 
 export interface SeatHeaderProps {
+  api: ApiClient;
   seat: ChildSeat;
 }
 
@@ -63,7 +72,7 @@ export function SeatHeader(props: SeatHeaderProps): JSX.Element {
         padding: 12,
       }}
     >
-      <AvatarPlaceholder name={seat.name} size={96} testId="seat-avatar" />
+      <SeatAvatar key={seat.avatar_url} api={props.api} seat={seat} size={96} testId="seat-avatar" />
       <h1 data-testid="seat-name" style={{ fontSize: 40, margin: 0, textAlign: "center" }}>
         {seat.name ?? "Waiting for a name"}
       </h1>

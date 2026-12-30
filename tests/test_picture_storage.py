@@ -188,3 +188,22 @@ def test_c22_the_stored_jpeg_is_encoded_at_quality_85(
         stored_tables = stored.quantization  # type: ignore[attr-defined]
         assert stored_tables == ref.quantization  # type: ignore[attr-defined]
         assert stored_tables != near.quantization  # type: ignore[attr-defined]
+
+
+def test_storing_a_temporarily_locked_output_retries_before_downscaling(tmp_path, monkeypatch):
+    from dnd.storage import images
+
+    source = _save(tmp_path / "picture.png", "PNG")
+    waits = []
+    monkeypatch.setattr(images, "time", type("Clock", (), {"sleep": waits.append}))
+    original = Path.open
+
+    def flaky(self, *args, **kwargs):
+        if self == source and not waits:
+            raise PermissionError("still copying")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", flaky)
+    image = store_picture(source, tmp_path / "images", max_edge=512)
+    assert waits == [0.1]
+    assert Image.open(tmp_path / "images" / image).size == (512, 256)

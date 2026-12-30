@@ -201,7 +201,7 @@ export class ApiClient {
     if (token !== null) {
       headers.set(TOKEN_HEADER, token);
     }
-    if (init.body !== undefined && !headers.has("Content-Type")) {
+    if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
     const resp = await this.fetchImpl(this.baseUrl + path, { ...init, headers });

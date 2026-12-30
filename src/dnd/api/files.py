@@ -15,7 +15,8 @@ the path is built by :meth:`DataPaths.image_file`, which checks it is inside the
 Responses carry ``Cache-Control: no-store`` (a picture must not outlive its approval in a cache)
 and ``X-Content-Type-Options: nosniff``.
 
-The avatar route (``/api/files/{cid}/characters/{character_id}``) arrives in Step 7.
+The character route serves the campaign's saved avatar to the parent. Children can fetch
+only the approved session image for their own seat, or all shown seats on a party device.
 """
 
 from __future__ import annotations
@@ -31,7 +32,12 @@ from dnd.core.auth import TokenScope, TokenSubject
 from dnd.core.errors import ImageNotFoundError, NotApprovedError
 from dnd.game.engine import Engine
 from dnd.game.views import seat_fits_view_mode, session_view_mode
-from dnd.storage.paths import validate_campaign_id, validate_image_id, validate_session_id
+from dnd.storage.paths import (
+    validate_campaign_id,
+    validate_character_id,
+    validate_image_id,
+    validate_session_id,
+)
 from dnd.storage.sessions import read_session
 
 require_parent_or_child: Final = RequireScope({TokenScope.parent, TokenScope.child})
@@ -47,10 +53,43 @@ def child_may_see(engine: Engine, subject: TokenSubject, cid: str, sid: str, ima
     if (subject.campaign_id, subject.session_id) != (cid, sid):
         return False
     state = engine.peek_state(cid, sid)
-    if state.main_image_id is None or state.main_image_id != image_id:
-        return False
     view_mode = session_view_mode(read_session(engine.paths, cid, sid))
-    return seat_fits_view_mode(state, view_mode, subject.seat)
+    if not seat_fits_view_mode(state, view_mode, subject.seat):
+        return False
+    return state.main_image_id == image_id or any(
+        p["avatar_image_id"] == image_id and subject.seat in (p["seat"], "party")
+        for p in state.players
+    )
+
+
+@router.get("/{cid}/characters/{character_id}")
+def get_character_avatar(
+    cid: str, character_id: str, subject: ParentOrChild, engine: EngineDep
+) -> FileResponse:
+    campaign = validate_campaign_id(cid)
+    character = validate_character_id(character_id)
+    if subject.scope is TokenScope.parent:
+        path = engine.paths.character_avatar(campaign, character)
+    else:
+        sid = subject.session_id
+        if subject.campaign_id != campaign or not sid:
+            raise NotApprovedError("This avatar is not approved for this screen")
+        state = engine.peek_state(campaign, sid)
+        for player in state.players:
+            image = player["avatar_image_id"]
+            if (
+                player["character_id"] == character
+                and subject.seat in (player["seat"], "party")
+                and image
+                and child_may_see(engine, subject, campaign, sid, image)
+            ):
+                path = engine.paths.image_file(campaign, sid, image)
+                break
+        else:
+            raise NotApprovedError("This avatar is not approved for this screen")
+    if not path.is_file():
+        raise ImageNotFoundError("avatar not found")
+    return FileResponse(path, media_type="image/jpeg", headers=dict(PICTURE_HEADERS))
 
 
 # Plain ``def``: the state and file checks are blocking, so they run in the threadpool.

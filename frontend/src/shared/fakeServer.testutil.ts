@@ -37,7 +37,7 @@ export function fakeServer(routes: Record<string, Route>): Call[] {
       url: input,
       method: init.method ?? "GET",
       headers: new Headers(init.headers),
-      body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
+      body: init.body instanceof FormData ? init.body : init.body === undefined ? undefined : JSON.parse(String(init.body)),
     };
     calls.push(call);
     const route = routes[`${call.method} ${input}`];

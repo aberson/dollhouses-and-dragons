@@ -52,13 +52,23 @@ import re
 import secrets
 import stat
 import threading
-from collections.abc import Iterable, Sequence
+import time
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dnd.ai.prompts import scene_picture_prompt
-from dnd.ai.providers import ImageProvider, ImageProviderError
+from dnd.ai.codex_cli import REFERENCE_FILENAME
+from dnd.ai.prompts import avatar_picture_prompt, scene_picture_prompt
+from dnd.ai.providers import (
+    REASON_CANCELLED,
+    REASON_NO_PICTURE,
+    REASON_TIMEOUT,
+    REASON_TOOL_FAILED,
+    REASON_TOOL_MISSING,
+    ImageProvider,
+    ImageProviderError,
+)
 from dnd.api.play import require_playing
 from dnd.config import (
     IMAGE_JOB_CONCURRENCY,
@@ -72,6 +82,7 @@ from dnd.game.events import Event
 from dnd.game.state import GameState
 from dnd.storage.images import BadPictureError, delete_picture, store_picture, sweep_staging
 from dnd.storage.paths import DataPaths, validate_job_id
+from dnd.storage.picture_settings import picture_values
 from dnd.storage.sessions import read_session
 from dnd.ws.topics import Topic, notice_payload
 
@@ -86,11 +97,11 @@ REASON_SHUTDOWN: Final = "shutdown"
 REASON_ERROR: Final = "error"
 
 _REASON_TEXT: Final = {
-    "tool_missing": "the picture tool is not installed or not found",
-    "tool_failed": "the picture tool reported a problem",
-    "timeout": "the picture tool took too long",
-    "cancelled": "the job was stopped",
-    "no_picture": "the picture tool made no picture",
+    REASON_TOOL_MISSING: "the picture tool is not installed or not found",
+    REASON_TOOL_FAILED: "the picture tool reported a problem",
+    REASON_TIMEOUT: "the picture tool took too long",
+    REASON_CANCELLED: "the job was stopped",
+    REASON_NO_PICTURE: "the picture tool made no picture",
     REASON_BAD_PICTURE: "the picture file could not be used",
     REASON_DUPLICATE: "the same picture is already here",
     REASON_REJECTED: "the same picture was turned down earlier",
@@ -138,7 +149,7 @@ def _unlink_entry(path: Path) -> None:
 def _remove_contents(folder: Path) -> None:
     with os.scandir(folder) as scan:
         entries = list(scan)
-    for entry in entries:
+    for entry in sorted(entries, key=lambda item: item.name == JOB_MARKER_NAME):
         path = Path(entry.path)
         if entry.is_symlink() or path.is_junction():
             _unlink_entry(path)  # the link itself; never what it points to
@@ -263,6 +274,8 @@ class _Job:
     session_id: str
     job_id: str
     prompt: str
+    avatar: bool = False
+    reference: bytes | None = None
     cancel: threading.Event = field(default_factory=threading.Event)
     task: asyncio.Task[None] | None = None
 
@@ -273,6 +286,10 @@ class _Job:
 
 def _pending_ids(state: GameState) -> set[str]:
     return {p["image_id"] for p in state.pending_images}
+
+
+class _SkipPicture(Exception):
+    """No automatic request is due under the session lock."""
 
 
 class ImageJobQueue:
@@ -303,6 +320,9 @@ class ImageJobQueue:
         self._semaphore_loop: asyncio.AbstractEventLoop | None = None
         self._jobs: dict[tuple[str, str, str], _Job] = {}
         self._stopping = False
+        self.timer_clock: Callable[[], float] = time.monotonic
+        self._timer_key: SessionKey | None = None
+        self._last_tick = 0.0
 
     def _slots(self) -> asyncio.Semaphore:
         loop = asyncio.get_running_loop()
@@ -329,6 +349,32 @@ class ImageJobQueue:
         prompt = scene_picture_prompt(state, seed)
         return [("image_requested", {"job_id": job_id, "purpose": PURPOSE_SCENE, "prompt": prompt})]
 
+    async def request_avatar(
+        self, campaign_id: str, session_id: str, seat: str, reference: bytes | None
+    ) -> Event:
+        def decide(state: GameState) -> Sequence[tuple[str, object]]:
+            player = next((p for p in state.players if p["seat"] == seat), None)
+            if not player or not player["name"]:
+                raise AppError("Set a character first", code="character_required", status=409)
+            if len(state.open_jobs) >= self.max_open:
+                raise ImageQueueFullError("Wait for a picture to finish")
+            return [
+                (
+                    "image_requested",
+                    {
+                        "purpose": "avatar",
+                        "job_id": job_id_for(state.version + 1),
+                        "seat": seat,
+                        "prompt": avatar_picture_prompt(player["name"]),
+                    },
+                )
+            ]
+
+        if self._stopping:
+            raise AppError("the server is stopping", code="server_stopping", status=503)
+        events = await self.engine.transact(campaign_id, session_id, decide)
+        return self._start_job(campaign_id, session_id, events[-1], reference)
+
     async def request_scene(self, campaign_id: str, session_id: str) -> Event:
         """Append ``image_requested`` for a scene picture and start its job in the background."""
         if self._stopping:
@@ -341,16 +387,64 @@ class ImageJobQueue:
             session_id,
             lambda state: self._decide_request(state, seed if isinstance(seed, dict) else None),
         )
-        event = events[-1]
+        return self._start_job(campaign_id, session_id, events[-1])
+
+    def _start_job(
+        self, campaign_id: str, session_id: str, event: Event, reference: bytes | None = None
+    ) -> Event:
         job_id = event.data["job_id"]
         if job_id != job_id_for(event.seq):  # pragma: no cover - the writer assigns seq + 1
             log.error("job id %s does not match its event seq %d", job_id, event.seq)
-        job = _Job(campaign_id, session_id, job_id, event.data["prompt"])
+        job = _Job(
+            campaign_id,
+            session_id,
+            job_id,
+            event.data["prompt"],
+            avatar=event.data["purpose"] == "avatar",
+            reference=reference,
+        )
         self._jobs[(campaign_id, session_id, job_id)] = job
         job.task = asyncio.create_task(self._run(job), name=f"image-{job_id}")
         return event
 
     # -- running -----------------------------------------------------------------------------------
+
+    async def tick(self) -> None:
+        key = await asyncio.to_thread(self.engine.current_session_snapshot)
+        if key is None or (await self.engine.load(*key)).state.status != "playing":
+            self._timer_key = None
+            return
+        now = self.timer_clock()
+        if self._timer_key != key:
+            self._timer_key, self._last_tick = key, now
+            return
+        values, options = await asyncio.to_thread(picture_values, self.engine.paths, key)
+        if values["pictures_paused"] or now - self._last_tick < values["picture_interval_s"]:
+            return
+        self._last_tick = now
+
+        def decide(state: GameState) -> Sequence[tuple[str, object]]:
+            if (
+                state.last_picture_subject == state.picture_subject()
+                or any(job["purpose"] == "scene" for job in state.jobs.values())
+                or len(state.open_jobs) >= self.max_open
+            ):
+                raise _SkipPicture
+            return self._decide_request(state, options.get("seed"))
+
+        try:
+            events = await self.engine.transact(*key, decide)
+        except _SkipPicture:
+            return
+        self._start_job(*key, events[-1])
+
+    async def run_timer(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                await self.tick()
+            except Exception:
+                log.exception("picture timer could not check the current session")
 
     def _work(self, job: _Job) -> str:
         """The blocking part of a job (worker thread): returns the stored image id."""
@@ -358,11 +452,32 @@ class ImageJobQueue:
         job_dir = make_job_dir(self.work_root, job.job_id)
         run_dir = job_run_dir(job_dir)
         try:
-            produced = self.provider.generate(job.prompt, run_dir, job.cancel)
+            reference = run_dir / REFERENCE_FILENAME
+            if job.reference is not None:
+                reference.write_bytes(job.reference)
+            try:
+                produced = self.provider.generate(job.prompt, run_dir, job.cancel)
+            except ImageProviderError as exc:
+                if job.reference is None or exc.reason not in (
+                    REASON_TOOL_FAILED,
+                    REASON_NO_PICTURE,
+                ):
+                    raise
+                # Fresh output folder: a failed attempt may have left an incomplete picture.
+                _remove_contents(run_dir)
+                log.info(
+                    "retrying avatar %s from its text description (%s)", job.job_id, exc.reason
+                )
+                produced = self.provider.generate(job.prompt, run_dir, job.cancel)
             # Accept only a file the provider left inside this job's own folder.
             if not produced.resolve().is_relative_to(run_dir.resolve()):
-                raise ImageProviderError("no_picture", "the picture is outside the job folder")
-            return store_picture(produced, images_dir, max_edge=self.max_edge)
+                raise ImageProviderError(REASON_NO_PICTURE, "the picture is outside the job folder")
+            try:
+                return store_picture(
+                    produced, images_dir, max_edge=512 if job.avatar else self.max_edge
+                )
+            except PermissionError as exc:
+                raise ImageProviderError(REASON_NO_PICTURE, str(exc)) from exc
         finally:
             try:
                 remove_job_dir(job_dir, self.work_root)

@@ -66,6 +66,7 @@ from dnd.game.events import (
     is_event_type,
 )
 from dnd.game.state import STATUS_ENDED, GameState, apply, fold
+from dnd.storage.atomic import read_json, write_json_atomic
 from dnd.storage.campaigns import read_campaign
 from dnd.storage.eventlog import (
     EventLogLoad,
@@ -74,7 +75,13 @@ from dnd.storage.eventlog import (
     read_event_log,
     repair_tail,
 )
-from dnd.storage.paths import SEAT_RE, DataPaths, validate_campaign_id, validate_session_id
+from dnd.storage.paths import (
+    IMAGE_ID_RE,
+    SEAT_RE,
+    DataPaths,
+    validate_campaign_id,
+    validate_session_id,
+)
 from dnd.storage.sessions import (
     SessionOptions,
     create_session_files,
@@ -261,6 +268,15 @@ class Engine:
         )
         self._reconcile_record(key, load, state)
         if state.status != STATUS_ENDED:
+            if state.open_jobs:
+                images = self.paths.images_dir(*key)
+                keep = set(state.approved_images) | {p["image_id"] for p in state.pending_images}
+                keep.update(p["avatar_image_id"] for p in state.players if p["avatar_image_id"])
+                if state.main_image_id:
+                    keep.add(state.main_image_id)
+                for path in images.glob("img-*.jpg"):
+                    if IMAGE_ID_RE.fullmatch(path.name) and path.name not in keep:
+                        path.unlink(missing_ok=True)
             for job_id in list(state.open_jobs):
                 data = validate_event_input(
                     "image_failed", {"job_id": job_id, "reason": RESTART_REASON}
@@ -375,6 +391,27 @@ class Engine:
     def _persist(self, key: SessionKey, event: Event, changes: dict[str, Any]) -> None:
         """Write the event line, then the ``session.json`` fields it changes (blocking I/O)."""
         append_event(self.paths.events_file(*key), event)
+        if event.type == "avatar_approved":
+            player = next(
+                (
+                    p
+                    for p in self._handles[key].state.players
+                    if p["seat"] == event.data.get("seat")
+                ),
+                None,
+            )
+            if player and player["character_id"] == event.data.get("character_id"):
+                character = player["character_id"]
+                source = self.paths.image_file(*key, event.data["image_id"])
+                if source.is_file():
+                    avatar = self.paths.character_avatar(key[0], character)
+                    staging = avatar.with_suffix(".jpg.tmp")
+                    staging.write_bytes(source.read_bytes())
+                    staging.replace(avatar)
+                    record = self.paths.character_file(key[0], character)
+                    saved = read_json(record) if record.exists() else {}
+                    saved.update(name=player["name"], character_id=character, avatar=avatar.name)
+                    write_json_atomic(record, saved)
         if changes:
             update_session_record(self.paths, *key, changes)
 

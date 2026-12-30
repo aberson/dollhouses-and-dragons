@@ -3,9 +3,11 @@
 import type { JSX } from "react";
 
 import type { ChildSeat } from "../../shared/types";
-import { AvatarPlaceholder } from "./SeatHeader";
+import type { ApiClient } from "../../shared/api";
+import { SeatAvatar } from "./SeatHeader";
 
 export interface PartyHeaderProps {
+  api: ApiClient;
   seats: ChildSeat[];
 }
 
@@ -23,7 +25,7 @@ export function PartyHeader(props: PartyHeaderProps): JSX.Element {
           data-testid={`party-seat-${seat.seat}`}
           style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}
         >
-          <AvatarPlaceholder name={seat.name} size={80} testId={`party-avatar-${seat.seat}`} />
+          <SeatAvatar key={seat.avatar_url} api={props.api} seat={seat} size={80} testId={`party-avatar-${seat.seat}`} />
           <span data-testid={`party-name-${seat.seat}`} style={{ fontSize: 28 }}>
             {seat.name ?? "Waiting for a name"}
           </span>

@@ -714,6 +714,7 @@ def test_c13_an_unfinished_job_fails_on_restart_and_its_leftovers_are_removed(
         leftover = make_job_dir(work_root, "job-99")
         (job_run_dir(leftover) / "nested").mkdir(parents=True)
         (job_run_dir(leftover) / "nested" / "picture.png").write_bytes(b"x")
+        (images / "img-012345678abc.jpg").write_bytes(b"orphan")
         assert _state(parent)["open_jobs"] == [job_id]
     restarted = make_app(settings, fake_clock, auth_now=now)
     with local_client(restarted, client=LOOPBACK) as parent2:
@@ -743,6 +744,38 @@ def test_c13_startup_cleanup_removes_only_job_folders_and_staging_files(tmp_path
     assert keep.read_bytes() == b"kept"
     assert sorted(p.name for p in images.iterdir()) == [keep.name]
     assert list(work.iterdir()) == []
+
+
+def test_job_marker_exists_before_the_run_folder_is_created(tmp_path, monkeypatch):
+    mkdir = os.mkdir
+    observed = []
+
+    def check_order(path, *args, **kwargs):
+        path = Path(path)
+        if path.name == "run":
+            observed.append((path.parent / ".dnd-image-job").read_text(encoding="ascii"))
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "mkdir", check_order)
+    make_job_dir(tmp_path, "job-12")
+    assert observed == ["job-12"]
+
+
+def test_cleanup_keeps_marker_until_all_job_outputs_are_gone(tmp_path, monkeypatch):
+    from dnd.ai import image_jobs
+
+    root = make_job_dir(tmp_path, "job-42")
+    (root / "run" / "output").write_text("test")
+    unlink_entry = image_jobs._unlink_entry
+    order = []
+
+    def observe(path):
+        order.append(path.name)
+        unlink_entry(path)
+
+    monkeypatch.setattr(image_jobs, "_unlink_entry", observe)
+    remove_job_dir(root, tmp_path)
+    assert order == ["output", ".dnd-image-job"]
 
 
 def test_c18_a_job_folder_is_named_by_its_job_and_carries_its_marker(tmp_path: Path) -> None:
