@@ -19,6 +19,11 @@ Before the upgrade (refused, so the client sees a refused handshake):
   :data:`dnd.config.WS_MAX_UNAUTHENTICATED_PER_PEER` unauthenticated per non-loopback peer, and
   a share of both global caps reserved for loopback peers; over a cap: 1013 (try again later).
 
+After a valid auth message, one token may hold at most
+:data:`dnd.config.WS_MAX_CONNECTIONS_PER_TOKEN` signed-in sockets (keyed by the token's hash), so
+one token cannot fill the total cap; the next socket with that token is closed with 1013 and the
+count drops when a socket closes.
+
 A peer that drops at any point (a close on a dead connection included) ends the handler quietly
 and releases its slot.
 
@@ -69,10 +74,11 @@ from dnd.config import (
     WS_LOOPBACK_RESERVED_CONNECTIONS,
     WS_LOOPBACK_RESERVED_UNAUTHENTICATED,
     WS_MAX_CONNECTIONS,
+    WS_MAX_CONNECTIONS_PER_TOKEN,
     WS_MAX_UNAUTHENTICATED,
     WS_MAX_UNAUTHENTICATED_PER_PEER,
 )
-from dnd.core.auth import TokenError, TokenScope, TokenSubject, validate_token
+from dnd.core.auth import TokenError, TokenScope, TokenSubject, hash_token, validate_token
 from dnd.core.pin_rate_limit import client_key
 from dnd.core.pubsub import PubSub, Subscriber
 from dnd.db import connect
@@ -125,12 +131,15 @@ class ConnectionLimits:
     max_unauthenticated_per_peer: int = WS_MAX_UNAUTHENTICATED_PER_PEER
     loopback_reserved_unauthenticated: int = WS_LOOPBACK_RESERVED_UNAUTHENTICATED
     loopback_reserved_total: int = WS_LOOPBACK_RESERVED_CONNECTIONS
+    max_per_token: int = WS_MAX_CONNECTIONS_PER_TOKEN
     unauthenticated: int = 0
     total: int = 0
     # Non-loopback sockets only: in all, unauthenticated, and unauthenticated per peer key.
     remote_total: int = 0
     remote_unauthenticated: int = 0
     unauthenticated_by_peer: dict[str, int] = field(default_factory=dict)
+    # Signed-in sockets per token hash.
+    by_token: dict[str, int] = field(default_factory=dict)
 
     def try_open(self, peer: str) -> ConnectionSlot | None:
         """Count a new, unauthenticated socket from address ``peer``; ``None`` when refused."""
@@ -165,6 +174,13 @@ class ConnectionLimits:
         else:
             self.unauthenticated_by_peer.pop(key, None)
 
+    def _drop_token(self, token_key: str) -> None:
+        left = self.by_token.get(token_key, 0) - 1
+        if left > 0:
+            self.by_token[token_key] = left
+        else:
+            self.by_token.pop(token_key, None)
+
 
 class ConnectionSlot:
     """One counted socket: :meth:`authenticate` once auth succeeds, :meth:`release` at the end.
@@ -175,13 +191,26 @@ class ConnectionSlot:
     def __init__(self, limits: ConnectionLimits, key: str | None = None) -> None:
         self._limits = limits
         self._key = key
+        self._token_key: str | None = None
         self._authenticated = False
         self._released = False
 
-    def authenticate(self) -> None:
-        if not self._authenticated and not self._released:
-            self._authenticated = True
-            self._limits._drop_unauthenticated(self._key)
+    def authenticate(self, token_key: str) -> bool:
+        """Count the socket as signed in with the token whose hash is ``token_key``.
+
+        ``False`` (and nothing changes) when that token already holds ``max_per_token`` sockets.
+        """
+        if self._authenticated or self._released:
+            return self._authenticated
+        limits = self._limits
+        held = limits.by_token.get(token_key, 0)
+        if held >= limits.max_per_token:
+            return False
+        limits.by_token[token_key] = held + 1
+        self._token_key = token_key
+        self._authenticated = True
+        limits._drop_unauthenticated(self._key)
+        return True
 
     def release(self) -> None:
         if self._released:
@@ -192,6 +221,8 @@ class ConnectionSlot:
             self._limits.remote_total -= 1
         if not self._authenticated:
             self._limits._drop_unauthenticated(self._key)
+        elif self._token_key is not None:
+            self._limits._drop_token(self._token_key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,7 +553,13 @@ async def _accept_and_serve(ws: WebSocket, ctx: WsContext, slot: ConnectionSlot)
     if subject is None or not topics_for_scope(subject.scope):
         await _safe_close(ws, CLOSE_POLICY)
         return
-    slot.authenticate()
+    if not slot.authenticate(hash_token(token)):
+        _logger.warning(
+            "ws connection refused: this token already holds %d signed-in sockets",
+            ctx.limits.max_per_token,
+        )
+        await _safe_close(ws, CLOSE_TRY_AGAIN)
+        return
 
     # Subscribe (with no topics) before checking the child's session, so a session that ends
     # after the check still reaches this subscriber through PubSub.revoke_session.
@@ -548,6 +585,8 @@ async def _accept_and_serve(ws: WebSocket, ctx: WsContext, slot: ConnectionSlot)
             now=ctx.auth_now,
         )
     except WebSocketDisconnect:
+        # The peer dropped after auth, before or while the ``ready`` reply went out (Starlette
+        # turns a send on a dropped connection into this; tests/test_ws.py covers it).
         return
     except Exception:  # pragma: no cover - defensive
         _logger.exception("ws handler crashed")

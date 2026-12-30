@@ -1,52 +1,84 @@
-"""Session routes: the parent view of the one open session."""
+"""Session routes: the parent view of the one open session, and Start."""
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+from collections.abc import Sequence
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 
-from dnd.api.auth_dep import Parent, require_parent
+from dnd.api.auth_dep import AuthDb, AuthNow, Parent, require_parent
 from dnd.api.campaigns import saved_characters
 from dnd.api.deps import EngineDep
-from dnd.core.errors import NoOpenSessionError
+from dnd.core.auth import live_child_seats
+from dnd.core.errors import (
+    NoOpenSessionError,
+    NoPlayersError,
+    SessionAlreadyStartedError,
+    SessionNotOpenError,
+)
 from dnd.game.engine import Engine
-from dnd.storage.campaigns import read_campaign
-from dnd.storage.sessions import read_session
+from dnd.game.state import STATUS_LOBBY, GameState
+from dnd.game.views import build_parent_view
+from dnd.storage.paths import validate_session_id
 
+# The router-level dependency runs before any other dependency (including id validation), so a
+# request without a parent token learns nothing about the route's inputs.
 router = APIRouter(
     prefix="/api/sessions", tags=["sessions"], dependencies=[Depends(require_parent)]
 )
 
 
-def build_parent_view(engine: Engine, campaign_id: str, session_id: str) -> dict[str, Any]:
-    """The parent view with what exists so far (suggestions arrive in a later step).
+def session_id_param(sid: str) -> str:
+    """Validate the ``{sid}`` path segment before anything else touches it."""
+    return validate_session_id(sid)
 
-    Read-only and blocking (file reads that may retry): call it from a worker thread, never on
-    the event loop. It never loads or repairs a session (:meth:`Engine.peek_state`).
+
+SessionId = Annotated[str, Depends(session_id_param)]
+
+
+def open_session_key(engine: Engine, session_id: str) -> tuple[str, str]:
+    """``(campaign_id, session_id)`` when ``session_id`` is the one open session, else 409.
+
+    Blocking (reads files): call it from a plain ``def`` route or a worker thread. An ended
+    session is never the open one; a session that ends after this check is refused by the
+    engine (``session_ended``).
     """
-    paths = engine.paths
-    campaign = read_campaign(paths, campaign_id)
-    session = read_session(paths, campaign_id, session_id)
-    state = engine.peek_state(campaign_id, session_id)
-    return {
-        "campaign": {"id": campaign_id, "name": campaign.get("name", campaign_id)},
-        "session": {
-            "id": session_id,
-            "name": session.get("name", session_id),
-            "options": session.get("options", {}),
-        },
-        "state": state.to_dict(),
-        "suggestions": [],
-        "story_so_far": campaign.get("story_so_far", ""),
-        "saved_characters": saved_characters(paths, campaign_id),
-    }
+    current = engine.current_session_snapshot()
+    if current is None or current[1] != session_id:
+        raise SessionNotOpenError(f"session {session_id} is not the open session")
+    return current
 
 
 # Plain ``def``: FastAPI runs it in the threadpool, so the blocking reads stay off the event loop.
 @router.get("/current")
-def get_current_session(_: Parent, engine: EngineDep) -> dict[str, Any]:
+def get_current_session(_: Parent, engine: EngineDep, conn: AuthDb, now: AuthNow) -> dict[str, Any]:
     current = engine.current_session_snapshot()
     if current is None:
         raise NoOpenSessionError("no session is open")
-    return build_parent_view(engine, *current)
+    cid, sid = current
+    return build_parent_view(
+        engine.paths,
+        engine.peek_state(cid, sid),
+        cid,
+        sid,
+        saved_characters=saved_characters(engine.paths, cid),
+        paired_seats=live_child_seats(conn, cid, sid, now=now()),
+    )
+
+
+def decide_start(state: GameState) -> Sequence[tuple[str, object]]:
+    """``session_started`` once, from the lobby, with at least one player."""
+    if state.status != STATUS_LOBBY:
+        raise SessionAlreadyStartedError("the session has already started")
+    if not state.players:
+        raise NoPlayersError("add at least one player before starting")
+    return [("session_started", {})]
+
+
+@router.post("/{sid}/start")
+async def post_start(session_id: SessionId, _: Parent, engine: EngineDep) -> dict[str, int]:
+    cid, sid = await asyncio.to_thread(open_session_key, engine, session_id)
+    events = await engine.transact(cid, sid, decide_start)
+    return {"version": events[-1].seq}

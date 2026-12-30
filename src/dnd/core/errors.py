@@ -80,6 +80,60 @@ class SessionEndedError(AppError):
     status = 409
 
 
+class SessionNotOpenError(AppError):
+    """The session in the URL is not the one open session (another is open, or none is)."""
+
+    code = "session_not_open"
+    status = 409
+
+
+class SessionAlreadyStartedError(AppError):
+    code = "session_already_started"
+    status = 409
+
+
+class NoPlayersError(AppError):
+    """Start needs at least one player."""
+
+    code = "no_players"
+    status = 409
+
+
+class PlayersFullError(AppError):
+    """The session's ``players`` option count (or the 8-seat maximum) is reached."""
+
+    code = "players_full"
+    status = 409
+
+
+class SeatNotFoundError(NotFoundError):
+    """No player sits in this seat of the session."""
+
+    code = "seat_not_found"
+
+
+class CharacterTakenError(AppError):
+    """Another seat of this session already plays this character."""
+
+    code = "character_taken"
+    status = 409
+
+
+class SeatNotPairableError(AppError):
+    """A pairing code was asked for a seat with no player, for ``party`` in a per-child session,
+    or for a seat in a party session (one shared screen)."""
+
+    code = "seat_not_pairable"
+    status = 409
+
+
+class ChildSeatGoneError(AppError):
+    """A child token's seat has no player in its session, or does not fit its view mode."""
+
+    code = "child_seat_gone"
+    status = 403
+
+
 class InvalidEventError(AppError):
     code = "invalid_event"
     status = 400

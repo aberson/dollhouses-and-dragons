@@ -27,6 +27,11 @@ that session (child devices), then, after the lock is released, runs the session
 (``app.py`` registers one that revokes the session's child tokens and pairing codes) in a worker
 thread. A failing hook is logged; the append has already succeeded.
 
+:meth:`Engine.transact` is the writer's general form: a pure decision on the current state, made
+under the session lock, returns the events to append (or refuses), so a check such as "the next
+free seat" or "no other seat holds this character" cannot race another append. :meth:`Engine.append`
+is the one-event case.
+
 ``session_started`` and ``session_ended`` also update ``session.json`` (status, ``started_at``,
 ``ended_at``). On load, ``session.json`` is reconciled with the log; the log wins.
 
@@ -41,7 +46,7 @@ import asyncio
 import json
 import logging
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -77,6 +82,8 @@ _SUGGESTION_KIND_SET: Final = frozenset(SUGGESTION_KINDS)
 SessionKey = tuple[str, str]
 # Called with ``(campaign_id, session_id)`` in a worker thread after ``session_ended`` is written.
 SessionEndedHook = Callable[[str, str], None]
+# ``Engine.transact``'s decision: the current state in, the events to append out (or a refusal).
+Decision = Callable[[GameState], Sequence[tuple[str, object]]]
 
 
 @dataclass
@@ -366,36 +373,67 @@ class Engine:
             except Exception:
                 log.exception("session-ended hook failed for %s/%s", *key)
 
+    async def _write_locked(
+        self, handle: SessionHandle, event_type: str, clean: dict[str, Any]
+    ) -> Event:
+        """Write one validated event, commit and signal it. The caller holds the session lock."""
+        key = handle.key
+        event, new_state, changes = self._prepare(handle, event_type, clean)
+        write = asyncio.ensure_future(asyncio.to_thread(self._persist, key, event, changes))
+        cancelled = False
+        # Never release the lock while the worker thread may still be writing.
+        while not write.done():
+            try:
+                await asyncio.wait({write})
+            except asyncio.CancelledError:
+                cancelled = True
+        error = None if write.cancelled() else write.exception()
+        if error is not None or cancelled or write.cancelled():
+            handle.needs_reload = True
+            if error is not None:
+                raise error
+            raise asyncio.CancelledError
+        self._commit(handle, event, new_state)
+        self._signal(key, event)
+        return event
+
     async def append(
         self, campaign_id: str, session_id: str, event_type: str, data: object
     ) -> Event:
         """Validate, assign the next ``seq`` under the session lock, write one line, fold it."""
         clean = validate_event_input(event_type, data)
+        events = await self.transact(campaign_id, session_id, lambda _state: [(event_type, clean)])
+        return events[0]
+
+    async def transact(self, campaign_id: str, session_id: str, decide: Decision) -> list[Event]:
+        """Decide on the current state and append the decided events, all under the session lock.
+
+        ``decide(state)`` is pure (no I/O, no awaiting): it returns the events to append, as
+        ``(type, data)`` pairs in order, or raises an :class:`AppError` to refuse. Nothing is
+        written when it refuses, and no other append can change the state between the decision
+        and the writes (so, for example, two players added at once get different seats). An
+        ended session is refused before ``decide`` runs. Each event is written, folded and
+        signalled in turn.
+        """
         key = (validate_campaign_id(campaign_id), validate_session_id(session_id))
         async with self._lock_for(key):
             handle = self._handles.get(key)
             if handle is None or handle.needs_reload:
                 handle = await _finish_in_thread(self._current_handle, key)
-            event, new_state, changes = self._prepare(handle, event_type, clean)
-            write = asyncio.ensure_future(asyncio.to_thread(self._persist, key, event, changes))
-            cancelled = False
-            # Never release the lock while the worker thread may still be writing.
-            while not write.done():
-                try:
-                    await asyncio.wait({write})
-                except asyncio.CancelledError:
-                    cancelled = True
-            error = None if write.cancelled() else write.exception()
-            if error is not None or cancelled or write.cancelled():
-                handle.needs_reload = True
-                if error is not None:
-                    raise error
-                raise asyncio.CancelledError
-            self._commit(handle, event, new_state)
-            self._signal(key, event)
-        if event.type == "session_ended":
+            if handle.state.status == STATUS_ENDED:
+                raise SessionEndedError("the session has ended")
+            planned = [
+                (event_type, validate_event_input(event_type, data))
+                for event_type, data in decide(handle.state)
+            ]
+            if not planned:
+                raise InvalidEventError("nothing to append")
+            events = [
+                await self._write_locked(handle, event_type, clean) for event_type, clean in planned
+            ]
+        if any(event.type == "session_ended" for event in events):
             await self._run_session_ended_hooks(key)
-        return event
+        return events
 
     # -- sessions ------------------------------------------------------------------------------
 

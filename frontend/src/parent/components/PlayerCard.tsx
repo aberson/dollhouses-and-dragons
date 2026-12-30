@@ -1,0 +1,118 @@
+// One player in the lobby: the child's label, the character (type a name or pick a saved one) and
+// whether a device is paired for the seat. POST /api/sessions/{sid}/players/{seat}/character.
+// A name whose id is already saved in the campaign reuses that saved character (the server
+// decides); a character another seat holds is refused and the message is shown.
+
+import { useState } from "react";
+import type { FormEvent, JSX } from "react";
+
+import { ApiError } from "../../shared/api";
+import type { ApiClient } from "../../shared/api";
+import type { Player, SavedCharacter } from "../../shared/types";
+
+export const CHARACTER_NAME_MAX = 60;
+
+export interface PlayerCardProps {
+  api: ApiClient;
+  sessionId: string;
+  player: Player;
+  // Saved characters no other seat holds (offered as picks).
+  offered: SavedCharacter[];
+  paired: boolean;
+  // Per-child sessions show a pairing state per seat; a party session pairs one shared screen.
+  showPairing: boolean;
+  onChanged: () => void;
+}
+
+export function PlayerCard(props: PlayerCardProps): JSX.Element {
+  const { api, sessionId, player, offered, paired, showPairing, onChanged } = props;
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const listId = `saved-characters-${player.seat}`;
+
+  async function setCharacter(characterName: string): Promise<void> {
+    setError(null);
+    setBusy(true);
+    try {
+      await api.post<{ version: number }>(
+        `/api/sessions/${sessionId}/players/${player.seat}/character`,
+        { character_name: characterName },
+      );
+      setName("");
+      onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError || err instanceof Error ? err.message : "could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(e: FormEvent): void {
+    e.preventDefault();
+    if (name.trim() !== "") void setCharacter(name);
+  }
+
+  return (
+    <li
+      data-testid={`player-card-${player.seat}`}
+      style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12, marginBottom: 12 }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+        <strong>
+          {player.seat}: {player.label}
+        </strong>
+        {showPairing && (
+          <span data-testid={`paired-${player.seat}`} style={{ color: paired ? "#1e7d32" : "#777" }}>
+            {paired ? "Device paired" : "No device yet"}
+          </span>
+        )}
+      </div>
+      <div style={{ margin: "8px 0" }} data-testid={`character-${player.seat}`}>
+        {player.name !== null ? `Plays ${player.name}` : "No character yet"}
+      </div>
+      <form onSubmit={submit}>
+        <label htmlFor={`character-input-${player.seat}`}>Character name</label>{" "}
+        <input
+          id={`character-input-${player.seat}`}
+          data-testid={`character-input-${player.seat}`}
+          list={listId}
+          value={name}
+          maxLength={CHARACTER_NAME_MAX}
+          onChange={(e) => setName(e.target.value)}
+          disabled={busy}
+        />
+        <datalist id={listId}>
+          {offered.map((c) => (
+            <option key={c.character_id} value={c.name} />
+          ))}
+        </datalist>{" "}
+        <button type="submit" disabled={busy || name.trim() === ""}>
+          Set
+        </button>
+      </form>
+      {offered.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          Saved characters:{" "}
+          {offered.map((c) => (
+            <button
+              key={c.character_id}
+              type="button"
+              data-testid={`pick-${player.seat}-${c.character_id}`}
+              onClick={() => void setCharacter(c.name)}
+              disabled={busy}
+              style={{ marginRight: 6 }}
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {error !== null && (
+        <p role="alert" data-testid={`player-error-${player.seat}`} style={{ color: "#c0392b" }}>
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}

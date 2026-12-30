@@ -58,8 +58,11 @@ WS_PING_INTERVAL_DEFAULT_S: Final = 20.0
 WS_PING_TIMEOUT_DEFAULT_S: Final = 30.0
 WS_AUTH_TIMEOUT_S: Final = 5.0
 # The largest WebSocket frame uvicorn will read (``dnd.main`` passes it as ``ws_max_size``), so an
-# unauthenticated peer cannot make the server buffer a multi-megabyte frame. Comfortably above
-# the 4,096-character message cap of ``ws/server.py`` (4 bytes per character at most in UTF-8).
+# unauthenticated peer cannot make the server buffer a multi-megabyte frame. It equals the worst
+# case of the 4,096-character message cap of ``ws/server.py`` (4,096 characters of 4 UTF-8 bytes
+# each), with no headroom and none needed: every message within the character cap fits in one
+# frame and reaches the server's own 1009 check, and a larger frame is refused by uvicorn (also
+# 1009). A test keeps it at least that large.
 WS_MAX_SIZE_BYTES: Final = 16 * 1024
 # Connection caps for ``/ws``: sockets that have not yet sent a valid auth message, and all
 # sockets. Over either cap the handshake is refused with close code 1013 (try again later).
@@ -74,6 +77,9 @@ WS_MAX_UNAUTHENTICATED_PER_PEER: Final = 4
 # loopback may use the reserve plus any free slot.
 WS_LOOPBACK_RESERVED_UNAUTHENTICATED: Final = 4
 WS_LOOPBACK_RESERVED_CONNECTIONS: Final = 8
+# Signed-in sockets one token may hold at once (a parent page or a child screen opened in a few
+# tabs), so one token cannot fill the total cap; the next is closed with 1013.
+WS_MAX_CONNECTIONS_PER_TOKEN: Final = 4
 
 
 def parse_port(raw: str, name: str) -> int:

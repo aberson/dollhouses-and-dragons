@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TOKEN_HEADER, TOKEN_STORAGE_KEY } from "../shared/api";
+import { installFakeWebSocket } from "../shared/fakeSocket.testutil";
 import ParentApp, { chooseScreen } from "./App";
 
 const TOKEN = "T".repeat(43);
@@ -31,6 +32,13 @@ function apiError(status: number, code: string, headers: Record<string, string> 
   return json(status, { error: { code, message: `${code} message` } }, headers);
 }
 
+// Routes every signed-in page load makes, unless a test names its own: no session is open yet,
+// so the Setup page shows and lists the campaigns.
+const DEFAULT_ROUTES: Record<string, Route> = {
+  "GET /api/sessions/current": () => apiError(404, "no_open_session"),
+  "GET /api/campaigns": () => json(200, []),
+};
+
 // Answers "METHOD /path" from `routes`; anything else is a JSON 404. Returns the calls made.
 function fakeServer(routes: Record<string, Route>): Call[] {
   const calls: Call[] = [];
@@ -42,7 +50,8 @@ function fakeServer(routes: Record<string, Route>): Call[] {
       body: init.body === undefined ? undefined : JSON.parse(String(init.body)),
     };
     calls.push(call);
-    const route = routes[`${call.method} ${input}`];
+    const key = `${call.method} ${input}`;
+    const route = routes[key] ?? DEFAULT_ROUTES[key];
     return route === undefined ? apiError(404, "not_found") : route(call);
   });
   return calls;
@@ -55,6 +64,7 @@ function storedToken(): string | null {
 beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
+  installFakeWebSocket(vi.stubGlobal);
 });
 
 afterEach(() => {
@@ -99,8 +109,9 @@ describe("ParentApp", () => {
     expect(storedToken()).toBe(TOKEN);
     expect(window.localStorage.length).toBe(0);
     expect(calls.find((c) => c.url === "/api/auth/pin/setup")?.body).toEqual({ pin: PIN });
-    // The next API call carries the stored token in the header.
-    await waitFor(() => expect(screen.getByTestId("signed-in").textContent).toContain("0"));
+    // The next API calls carry the stored token in the header.
+    expect(await screen.findByTestId("setup-page")).toBeTruthy();
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/campaigns")).toBe(true));
     const campaigns = calls.find((c) => c.url === "/api/campaigns");
     expect(campaigns?.headers.get(TOKEN_HEADER)).toBe(TOKEN);
   });
@@ -162,15 +173,16 @@ describe("ParentApp", () => {
       "GET /api/campaigns": () => json(200, [{ id: "adventure-1" }]),
     });
     render(<ParentApp />);
-    await waitFor(() => expect(screen.getByTestId("signed-in").textContent).toContain("1"));
-    expect(calls.find((c) => c.url === "/api/campaigns")?.headers.get(TOKEN_HEADER)).toBe(TOKEN);
+    expect(await screen.findByTestId("setup-page")).toBeTruthy();
+    const current = calls.find((c) => c.url === "/api/sessions/current");
+    expect(current?.headers.get(TOKEN_HEADER)).toBe(TOKEN);
   });
 
   it("a token the server refuses is forgotten and the parent signs in again", async () => {
     window.sessionStorage.setItem(TOKEN_STORAGE_KEY, TOKEN);
     fakeServer({
       "GET /api/auth/status": () => json(200, { pin_set: true }),
-      "GET /api/campaigns": () => apiError(401, "auth_invalid"),
+      "GET /api/sessions/current": () => apiError(401, "auth_invalid"),
     });
     render(<ParentApp />);
     expect(await screen.findByTestId("pin-login")).toBeTruthy();

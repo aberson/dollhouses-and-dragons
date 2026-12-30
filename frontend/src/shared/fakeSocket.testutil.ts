@@ -68,3 +68,17 @@ export function recordingTimers(delays: number[]): typeof setTimeout {
     return 0 as unknown as ReturnType<typeof setTimeout>;
   }) as typeof setTimeout;
 }
+
+// Replace the global WebSocket with FakeSocket instances (for component tests that drive the real
+// ws clients the pages create). Returns the list the sockets are pushed to, in creation order.
+// Undo with vi.unstubAllGlobals().
+export function installFakeWebSocket(stub: (name: string, value: unknown) => unknown): FakeSocket[] {
+  const sockets: FakeSocket[] = [];
+  function FakeWebSocket(url: string): FakeSocket {
+    const sock = makeFakeSocket(url);
+    sockets.push(sock);
+    return sock;
+  }
+  stub("WebSocket", FakeWebSocket);
+  return sockets;
+}

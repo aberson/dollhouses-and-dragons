@@ -51,7 +51,17 @@ from dnd.core.pairing import (
     redeem_code,
 )
 from dnd.db import connect
-from helpers import FakeMonotonic, FakeNow, append_event, local_client, make_app, open_session
+from helpers import (
+    EIGHT_PLAYERS,
+    EIGHT_SEATS,
+    PARTY_OPTIONS,
+    FakeMonotonic,
+    FakeNow,
+    append_event,
+    local_client,
+    make_app,
+    open_session,
+)
 
 LOOPBACK = ("127.0.0.1", 50000)
 CHILD_A_PEER = ("192.168.1.30", 50000)
@@ -60,6 +70,7 @@ CODE_SHAPE = re.compile(r"^[0-9]{4}$")
 PAIRING_CODES = "/api/auth/pairing-codes"
 PAIR = "/api/auth/pair"
 CHILD_PROBE = "/api/probe/child"
+CHILD_ROUTE_PREFIX = "/api/child/"
 NO_TOKEN_ROUTES = {
     ("GET", "/api/auth/status"),
     ("POST", "/api/auth/pin/setup"),
@@ -122,7 +133,15 @@ def parent(app: FastAPI, now: FakeNow) -> Iterator[TestClient]:
 
 @pytest.fixture
 def session(parent: TestClient) -> tuple[str, str]:
-    return open_session(parent)
+    """A per-child session with a player in every seat (codes are issued only for seats with a
+    player; tests/test_lobby.py covers that refusal)."""
+    return open_session(parent, options=EIGHT_SEATS, players=EIGHT_PLAYERS)
+
+
+@pytest.fixture
+def party_session(parent: TestClient) -> tuple[str, str]:
+    """A party session (one shared screen): codes are issued only for ``party``."""
+    return open_session(parent, options=PARTY_OPTIONS, players=EIGHT_PLAYERS[:2])
 
 
 def _device(app: FastAPI, peer: tuple[str, int] = CHILD_A_PEER) -> TestClient:
@@ -175,11 +194,17 @@ def test_c1_parent_gets_a_code_bound_to_the_open_session_and_seat(
     assert row["used_at"] is None
 
 
-@pytest.mark.parametrize("seat", ["p1", "p8", "party"])
+@pytest.mark.parametrize("seat", ["p1", "p8"])
 def test_c1_every_seat_form_is_accepted(
     parent: TestClient, session: tuple[str, str], seat: str
 ) -> None:
     assert parent.post(PAIRING_CODES, json={"seat": seat}).status_code == 200
+
+
+def test_c1_the_party_seat_is_accepted_in_a_party_session(
+    parent: TestClient, party_session: tuple[str, str]
+) -> None:
+    assert parent.post(PAIRING_CODES, json={"seat": "party"}).status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -692,8 +717,9 @@ def test_c27_the_guessing_budget_per_pairing_round() -> None:
 
 
 def test_c5_a_successful_pair_returns_a_child_token_bound_to_session_and_seat(
-    app: FastAPI, parent: TestClient, session: tuple[str, str], now: FakeNow
+    app: FastAPI, parent: TestClient, party_session: tuple[str, str], now: FakeNow
 ) -> None:
+    session = party_session
     response = _pair(_device(app), _code(parent, "party"))
     assert response.status_code == 200
     body = response.json()
@@ -730,6 +756,9 @@ def _parent_routes(app: FastAPI) -> list[tuple[str, str]]:
         if not isinstance(route, APIRoute) or context.path is None:
             continue
         if not context.path.startswith("/api") or context.path == CHILD_PROBE:
+            continue
+        # The child routes take a child token (tests/test_child_view.py refuses parents there).
+        if context.path.startswith(CHILD_ROUTE_PREFIX):
             continue
         for method in sorted(context.methods or ()):
             if (method, context.path) not in NO_TOKEN_ROUTES:

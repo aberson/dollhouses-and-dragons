@@ -363,7 +363,7 @@ All routes are under `/api`. `P` = parent token, `C` = child token. Errors use
 | POST | `/campaigns` | P | `{name}` | `{id, name}` |
 | GET | `/campaigns/{cid}` | P | - | `{id, name, story_so_far, characters: [{character_id, name, avatar_url}], sessions: [{id, name, status}]}` |
 | POST | `/campaigns/{cid}/sessions` | P | `{name, options}` | `{id}` |
-| GET | `/sessions/current` | P | - | parent view (below) or 404 |
+| GET | `/sessions/current` | P | - | parent view (below, plus `paired_seats`) or 404 |
 | POST | `/sessions/{sid}/players` | P | `{label, character_name?}` | `{seat, version}` |
 | POST | `/sessions/{sid}/players/{seat}/character` | P | `{character_name}` | `{version}` |
 | POST | `/sessions/{sid}/players/{seat}/avatar` | P | multipart: optional `reference` file | `{job_id, version}` |
@@ -610,7 +610,7 @@ Appendix lists known transitive dependencies.
 ### Step 4: Setup, lobby and the child screen shell
 - **Problem:** Fold in the Step 3 review notes first: wire the shared WebSocket client's `onAuthRefused` and `clearToken` on both pages (parent: back to PIN login; child: back to the pairing screen); make `POST /api/auth/pairing-codes` refuse a seat that has no player in the open session (`party` only when the session's view mode is `party`); cap signed-in sockets per token (4) so one token cannot fill the total cap; remove or test the unreachable post-auth disconnect handler in `ws/server.py`; and give `WS_MAX_SIZE_BYTES` real headroom over the 4,096-character cap or correct its comment. Build the parent pages for campaign and session setup (with the setup questions, including the optional adventure seed) and the lobby (add players, type or pick character names, show pairing codes, Start). Build `game/views.py` (parent view and the approval-only child view), the players and child routes, the child pairing screen, and the child view with avatar placeholder (initials), name top middle and empty main area; and the party view showing every seat.
 - **Type:** code
-- **Status:** pending
+- **Status:** DONE (2026-12-29)
 - **Issue:** #4
 - **Flags:** --reviewers deep --isolation worktree
 - **Produces:** players added on the parent page appear by name on paired child screens.
@@ -619,7 +619,7 @@ Appendix lists known transitive dependencies.
 - **Depends on:** 3
 
 ### Step 5: Play loop by hand
-- **Problem:** Build the parent Play page: state panel (showing the adventure seed) to set scene and activity and to add or remove NPCs and enemies; action set editor (for everyone or for one seat); picks panel; resolve. Build the child action buttons (large; one tap picks; a "?" button beside each reads it aloud, after toybox's `ChoiceReadButton`; copy toybox `tts.ts` and `wakeLock.ts`) and show the scene title in the main area until a picture exists.
+- **Problem:** Fold in the Step 4 review notes first: make the shared WebSocket client call its refresh callback on the first accepted auth as well as on reconnects, so a change landing between a page's first fetch and its socket becoming ready is not missed; strip control characters and bidirectional-override characters from player labels and character names; make the child-view leak test also run with an empty scene so a fallback such as `scene.title or activity.title` cannot hide; when a typed name maps to a reserved-device slug (for example "Nul"), do not reuse an unrelated saved character that happens to hold the suffixed id; and drive the two reconnect tests with fake timers. Then build the parent Play page: state panel (showing the adventure seed) to set scene and activity and to add or remove NPCs and enemies; action set editor (for everyone or for one seat); picks panel; resolve. Build the child action buttons (large; one tap picks; a "?" button beside each reads it aloud, after toybox's `ChoiceReadButton`; copy toybox `tts.ts` and `wakeLock.ts`) and show the scene title in the main area until a picture exists.
 - **Type:** code
 - **Status:** pending
 - **Issue:** #5

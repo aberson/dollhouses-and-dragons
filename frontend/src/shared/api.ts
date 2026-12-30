@@ -8,6 +8,8 @@
 // Mirrors TOKEN_HEADER in src/dnd/core/auth.py; tests/test_auth.py checks that they match.
 export const TOKEN_HEADER = "X-Dnd-Token";
 export const TOKEN_STORAGE_KEY = "dnd.parentToken";
+// The child device's token (from pairing) is kept under its own key, never the parent's.
+export const CHILD_TOKEN_STORAGE_KEY = "dnd.childToken";
 
 // The WebSocket endpoint (src/dnd/ws/server.py WS_PATH). The token never goes in this URL: the
 // clients send it as their first message ({"type": "auth", token}).
@@ -78,12 +80,13 @@ export function memoryTokenStore(): TokenStore {
 
 export function sessionTokenStore(
   storage: StorageLike | null = browserSessionStorage(),
+  key: string = TOKEN_STORAGE_KEY,
 ): TokenStore {
   if (storage === null) return memoryTokenStore();
   return {
     get: () => {
       try {
-        const token = storage.getItem(TOKEN_STORAGE_KEY);
+        const token = storage.getItem(key);
         return token !== null && token !== "" ? token : null;
       } catch {
         return null;
@@ -91,14 +94,14 @@ export function sessionTokenStore(
     },
     set: (token) => {
       try {
-        storage.setItem(TOKEN_STORAGE_KEY, token);
+        storage.setItem(key, token);
       } catch {
         // quota or privacy mode: the token then lasts only until reload
       }
     },
     clear: () => {
       try {
-        storage.removeItem(TOKEN_STORAGE_KEY);
+        storage.removeItem(key);
       } catch {
         // nothing to clear
       }

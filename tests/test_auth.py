@@ -72,6 +72,7 @@ EXEMPT = {
     ("POST", "/api/auth/pin/login"),
     ("POST", "/api/auth/pair"),
 }
+CHILD_ROUTE_PREFIX = "/api/child/"
 TOKEN_SHAPE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
@@ -687,10 +688,16 @@ def test_c9_every_api_route_refuses_bad_tokens(anon_client: TestClient) -> None:
     assert ("GET", "/api/sessions/current") in routes
     # Every exempt route exists (a renamed route must not leave a stale exemption).
     assert set(_all_routes(app)) >= EXEMPT
+    assert ("GET", "/api/child/view") in routes
     for name, (headers, status, code) in _bad_tokens(anon_client).items():
         for method, path in routes:
+            expected = (status, code)
+            if name == "child_scope" and path.startswith(CHILD_ROUTE_PREFIX):
+                # The right scope for a child route, but bound to no open session: refused all
+                # the same (a parent token there is 403; tests/test_child_view.py).
+                expected = (401, "auth_invalid")
             response = anon_client.request(method, _fill(path), headers=headers, json={})
-            assert _err(response) == (status, code), (name, method, path)
+            assert _err(response) == expected, (name, method, path)
 
 
 def test_c9_enumeration_catches_an_unguarded_route(

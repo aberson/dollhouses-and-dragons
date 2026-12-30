@@ -33,6 +33,7 @@ from dnd.config import (
     WS_LOOPBACK_RESERVED_CONNECTIONS,
     WS_LOOPBACK_RESERVED_UNAUTHENTICATED,
     WS_MAX_CONNECTIONS,
+    WS_MAX_CONNECTIONS_PER_TOKEN,
     WS_MAX_SIZE_BYTES,
     WS_MAX_UNAUTHENTICATED,
     WS_MAX_UNAUTHENTICATED_PER_PEER,
@@ -68,7 +69,15 @@ from dnd.ws.topics import (
     notice_payload,
     topics_for_scope,
 )
-from helpers import FakeMonotonic, FakeNow, append_event, local_client, make_app, open_session
+from helpers import (
+    EIGHT_PLAYERS,
+    FakeMonotonic,
+    FakeNow,
+    append_event,
+    local_client,
+    make_app,
+    open_session,
+)
 
 LOOPBACK = ("127.0.0.1", 50000)
 CHILD_PEER = ("192.168.1.30", 50000)
@@ -124,7 +133,8 @@ def parent(app: FastAPI, now: FakeNow) -> Iterator[TestClient]:
 
 @pytest.fixture
 def session(parent: TestClient) -> tuple[str, str]:
-    return open_session(parent)
+    # Two players, so seats p1 and p2 can be paired.
+    return open_session(parent, players=EIGHT_PLAYERS[:2])
 
 
 def _pair(app: FastAPI, parent: TestClient, seat: str = "p1") -> str:
@@ -1239,14 +1249,14 @@ def test_c31_lan_peers_cannot_fill_the_loopback_share_of_the_total_cap(
         loopback_reserved_total=2,
     )
     app.state.ws_limits = limits
-    token = _token(app, now)
     with ExitStack() as stack:
+        # A token per socket: one token alone may hold only WS_MAX_CONNECTIONS_PER_TOKEN.
         for host in ("192.168.1.40", "192.168.1.40", "192.168.1.41", "192.168.1.42"):
-            stack.enter_context(authed(_peer_client(app, parent, host), token))
+            stack.enter_context(authed(_peer_client(app, parent, host), _token(app, now)))
         assert (limits.remote_total, limits.total) == (4, 4)
         assert refused_on_handshake(_peer_client(app, parent, "192.168.1.43")) == CLOSE_TRY_AGAIN
-        stack.enter_context(authed(parent, token))
-        stack.enter_context(authed(parent, token))
+        stack.enter_context(authed(parent, _token(app, now)))
+        stack.enter_context(authed(parent, _token(app, now)))
         assert refused_on_handshake(parent) == CLOSE_TRY_AGAIN
     wait_until(lambda: (limits.total, limits.remote_total) == (0, 0), "slots leaked")
 
@@ -1385,3 +1395,95 @@ def test_c32_a_refusal_over_the_cap_to_a_dropped_peer_ends_quietly(
     caplog.set_level("ERROR")
     _drive_raw(parent, ("192.168.1.40", 50000), [])
     assert [r for r in caplog.records if r.levelname in ("ERROR", "CRITICAL")] == []
+
+
+# --- Step 4 C15: signed-in sockets per token ------------------------------------------------------
+
+
+def test_s4_c15_the_app_caps_signed_in_sockets_per_token_at_four(app: FastAPI) -> None:
+    assert WS_MAX_CONNECTIONS_PER_TOKEN == 4
+    assert app.state.ws_limits.max_per_token == WS_MAX_CONNECTIONS_PER_TOKEN
+    # One token can never fill the total cap.
+    assert WS_MAX_CONNECTIONS_PER_TOKEN < WS_MAX_CONNECTIONS - WS_LOOPBACK_RESERVED_CONNECTIONS
+
+
+@pytest.mark.parametrize("scope", ["parent", "child"])
+def test_s4_c15_a_fifth_socket_with_one_token_is_refused_and_close_releases_the_count(
+    app: FastAPI, parent: TestClient, session: tuple[str, str], now: FakeNow, scope: str
+) -> None:
+    limits = app.state.ws_limits
+    token = _token(app, now) if scope == "parent" else _pair(app, parent)
+    key = hash_token(token)
+    origin = SERVER_ORIGIN if scope == "parent" else LAN_ORIGIN
+    with ExitStack() as stack:
+        for _ in range(WS_MAX_CONNECTIONS_PER_TOKEN - 1):
+            stack.enter_context(authed(parent, token, origin=origin))
+        with authed(parent, token, ["session.state"], origin=origin) as fourth:
+            assert limits.by_token == {key: WS_MAX_CONNECTIONS_PER_TOKEN}
+            with _connect(parent, origin=origin) as fifth:
+                fifth.send_json({"type": "auth", "token": token})
+                assert_closed(fifth, CLOSE_TRY_AGAIN)
+            assert limits.by_token == {key: WS_MAX_CONNECTIONS_PER_TOKEN}
+            # The refused socket left no count behind, and the open ones still work.
+            wait_until(lambda: limits.unauthenticated == 0, "the refused socket leaked")
+            event = append_event(parent, *session, "scene_set", {"title": "Cave", "detail": ""})
+            assert fourth.receive_json()["payload"] == {"version": event.seq}
+            # Another token is not affected.
+            with authed(parent, _token(app, now)) as other:
+                assert_nothing_pending(other)
+        wait_until(
+            lambda: limits.by_token.get(key) == WS_MAX_CONNECTIONS_PER_TOKEN - 1,
+            "close did not release the token's count",
+        )
+        # Room for one again.
+        with authed(parent, token, origin=origin) as again:
+            assert_nothing_pending(again)
+    wait_until(lambda: (limits.by_token, limits.total) == ({}, 0), "token counts leaked")
+
+
+def test_s4_c15_a_socket_refused_by_the_token_cap_releases_every_count(
+    app: FastAPI, parent: TestClient, now: FakeNow
+) -> None:
+    limits = ConnectionLimits(max_per_token=1)
+    app.state.ws_limits = limits
+    token = _token(app, now)
+    with authed(parent, token):
+        for _ in range(3):
+            with _connect(parent) as ws:
+                ws.send_json({"type": "auth", "token": token})
+                assert_closed(ws, CLOSE_TRY_AGAIN)
+        wait_until(lambda: (limits.total, limits.unauthenticated) == (1, 0), "refusals leaked")
+    wait_until(lambda: (limits.by_token, limits.total) == ({}, 0), "token counts leaked")
+
+
+# --- Step 4 C16: a peer that drops right after auth; the frame limit ------------------------------
+
+
+@pytest.mark.parametrize("scope", ["parent", "child"])
+def test_s4_c16_a_peer_that_drops_after_auth_ends_quietly_and_releases_everything(
+    app: FastAPI,
+    parent: TestClient,
+    session: tuple[str, str],
+    now: FakeNow,
+    caplog: pytest.LogCaptureFixture,
+    scope: str,
+) -> None:
+    # The auth message is valid; the peer is gone before the ``ready`` reply can be sent, so
+    # Starlette raises WebSocketDisconnect from that send: the post-auth disconnect handler.
+    limits = app.state.ws_limits
+    token = _token(app, now) if scope == "parent" else _pair(app, parent)
+    caplog.set_level("ERROR")
+    auth = {"type": "websocket.receive", "text": json.dumps({"type": "auth", "token": token})}
+    for _ in range(WS_MAX_CONNECTIONS_PER_TOKEN + 1):
+        sent = _drive_raw(parent, ("192.168.1.40", 50000), [auth])
+        assert [m["type"] for m in sent] == ["websocket.accept"]
+    assert [r for r in caplog.records if r.levelname in ("ERROR", "CRITICAL")] == []
+    assert (limits.unauthenticated, limits.total, limits.by_token) == (0, 0, {})
+    assert _subscribers(app) == 0
+
+
+def test_s4_c16_the_frame_limit_holds_any_message_within_the_character_cap() -> None:
+    worst = "\U0001f600" * MAX_MESSAGE_CHARS  # 4 UTF-8 bytes per character
+    assert len(worst) == MAX_MESSAGE_CHARS
+    assert len(worst.encode("utf-8")) <= WS_MAX_SIZE_BYTES
+    assert WS_MAX_SIZE_BYTES >= 4 * MAX_MESSAGE_CHARS

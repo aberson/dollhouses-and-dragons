@@ -207,7 +207,9 @@ def test_current_session_404_then_parent_view(
         "suggestions",
         "story_so_far",
         "saved_characters",
+        "paired_seats",
     }
+    assert view["paired_seats"] == []
 
 
 def test_ended_session_frees_the_slot(

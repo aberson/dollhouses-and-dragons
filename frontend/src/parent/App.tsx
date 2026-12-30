@@ -1,13 +1,23 @@
-// Parent control page: sign-in for now. With no PIN set it shows PIN setup; otherwise PIN login.
+// Parent control page. With no PIN set it shows PIN setup; otherwise PIN login. Signed in, it
+// shows the page for the open session's state: Setup (no session open), Lobby (status lobby) or
+// the Play placeholder (status playing; the Play page arrives in Step 5). The state is read from
+// GET /api/sessions/current, so a reload lands on the same page.
 // The parent token is kept for the browser session only (sessionStorage) and sent on every API
-// call by the shared request wrapper. The setup, lobby and play pages arrive in later steps.
+// call by the shared request wrapper. The WebSocket client (all topics) re-reads the view on each
+// session.state signal and after a reconnect; when the server refuses the token (close 1008) it
+// clears the token and the page goes back to PIN login.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
 
-import { ApiClient, isAbortError } from "../shared/api";
+import { ApiClient, ApiError, isAbortError } from "../shared/api";
+import type { ParentView } from "../shared/types";
+import type { WsClientOptions } from "../shared/wsClient";
 import { PinLogin } from "./components/PinLogin";
 import { PinSetup } from "./components/PinSetup";
+import { Lobby } from "./pages/Lobby";
+import { Setup } from "./pages/Setup";
+import { ParentWsClient } from "./ws";
 
 export type Screen = "loading" | "setup" | "login" | "signed-in" | "error";
 
@@ -22,13 +32,108 @@ export function chooseScreen(token: string | null, pinSet: boolean | null): Scre
 
 export interface ParentAppProps {
   api?: ApiClient;
+  // Tests may pass their own WebSocket client; by default a ParentWsClient.
+  makeWs?: (options: WsClientOptions) => { start(): void; stop(): void };
 }
+
+export type SessionPage = "loading" | "setup" | "lobby" | "play" | "error";
+
+// Which page the open session's state calls for (null view: no session is open).
+export function pageFor(view: ParentView | null | undefined): SessionPage {
+  if (view === undefined) return "loading";
+  if (view === null) return "setup";
+  return view.state.status === "lobby" ? "lobby" : "play";
+}
+
+interface SessionPagesProps {
+  api: ApiClient;
+  makeWs: (options: WsClientOptions) => { start(): void; stop(): void };
+  onAuthRefused: () => void;
+}
+
+function SessionPages(props: SessionPagesProps): JSX.Element {
+  const { api, makeWs, onAuthRefused } = props;
+  // undefined: loading; null: no session is open.
+  const [view, setView] = useState<ParentView | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [reloads, setReloads] = useState(0);
+  const reload = useCallback(() => setReloads((n) => n + 1), []);
+
+  useEffect(() => {
+    const aborter = new AbortController();
+    api
+      .get<ParentView>("/api/sessions/current", { signal: aborter.signal })
+      .then((current) => {
+        setError(null);
+        setView(current);
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) return;
+        if (err instanceof ApiError && err.code === "no_open_session") {
+          setError(null);
+          setView(null);
+          return;
+        }
+        setError(err instanceof Error ? err.message : "could not load the session");
+      });
+    return () => aborter.abort();
+  }, [api, reloads]);
+
+  useEffect(() => {
+    const client = makeWs({
+      getToken: () => api.tokens.get(),
+      onEnvelope: (envelope) => {
+        if (envelope.topic === "session.state") reload();
+      },
+      onReconnect: reload,
+      clearToken: () => api.tokens.clear(),
+      onAuthRefused,
+    });
+    client.start();
+    return () => client.stop();
+  }, [api, makeWs, onAuthRefused, reload]);
+
+  const page: SessionPage = error !== null ? "error" : pageFor(view);
+  switch (page) {
+    case "loading":
+      return <p>Loading the session...</p>;
+    case "error":
+      return (
+        <p role="alert" data-testid="session-error">
+          Could not load the session: {error}
+        </p>
+      );
+    case "setup":
+      return <Setup api={api} onSessionCreated={reload} />;
+    case "lobby":
+      return <Lobby api={api} view={view!} onChanged={reload} />;
+    case "play":
+      return (
+        <section data-testid="play-page" style={{ maxWidth: 640, margin: "24px auto" }}>
+          <h1 style={{ fontSize: 24 }}>
+            Playing: {view!.campaign.name}, {view!.session.name}
+          </h1>
+          <ul>
+            {view!.state.players.map((p) => (
+              <li key={p.seat}>
+                {p.label}
+                {p.name !== null && ` as ${p.name}`}
+              </li>
+            ))}
+          </ul>
+          <p>The play controls arrive in a later step.</p>
+        </section>
+      );
+  }
+}
+
+const defaultMakeWs = (options: WsClientOptions) => new ParentWsClient(options);
 
 export default function ParentApp(props: ParentAppProps): JSX.Element {
   const [token, setToken] = useState<string | null>(null);
   const [pinSet, setPinSet] = useState<boolean | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [campaignCount, setCampaignCount] = useState<number | null>(null);
+  const makeWs = props.makeWs ?? defaultMakeWs;
 
   const api = useMemo(
     () => props.api ?? new ApiClient({ onUnauthorized: () => setToken(null) }),
@@ -50,16 +155,8 @@ export default function ParentApp(props: ParentAppProps): JSX.Element {
 
   const screen: Screen = loadError !== null ? "error" : chooseScreen(token, pinSet);
 
-  // Signed in: one parent route proves the token works (a refused token returns to login).
-  useEffect(() => {
-    if (screen !== "signed-in") return;
-    const aborter = new AbortController();
-    api
-      .get<unknown[]>("/api/campaigns", { signal: aborter.signal })
-      .then((campaigns) => setCampaignCount(campaigns.length))
-      .catch(() => setCampaignCount(null));
-    return () => aborter.abort();
-  }, [api, screen]);
+  // The WebSocket refused the token (close 1008): it has cleared the stored token already.
+  const authRefused = useCallback(() => setToken(null), []);
 
   const signedIn = useCallback(
     (newToken: string) => {
@@ -104,14 +201,16 @@ export default function ParentApp(props: ParentAppProps): JSX.Element {
     case "signed-in":
       return (
         <main data-page="parent">
-          <h1>Dollhouses and Dragons</h1>
-          <p data-testid="signed-in">
-            Signed in.
-            {campaignCount !== null && ` Campaigns: ${campaignCount}.`}
-          </p>
-          <button type="button" onClick={signOut}>
-            Sign out
-          </button>
+          <header style={{ display: "flex", justifyContent: "space-between", padding: 8 }}>
+            <strong>Dollhouses and Dragons</strong>
+            <span data-testid="signed-in">
+              Signed in.{" "}
+              <button type="button" onClick={signOut}>
+                Sign out
+              </button>
+            </span>
+          </header>
+          <SessionPages api={api} makeWs={makeWs} onAuthRefused={authRefused} />
         </main>
       );
   }

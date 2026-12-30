@@ -82,3 +82,104 @@ export type Difficulty = "gentle" | "medium" | "tricky";
 export interface ApiError {
   error: { code: string; message: string };
 }
+
+// --- REST shapes (plan section 6) ---------------------------------------------------------------
+
+export type SessionStatus = "lobby" | "playing" | "ended";
+
+// The optional "dungeon maker" seed (src/dnd/storage/sessions.py AdventureSeed).
+export interface AdventureSeed {
+  setting?: string | null;
+  terrain?: string | null;
+  inhabitants?: string | null;
+  difficulty?: Difficulty | null;
+  creature?: string | null;
+}
+
+// Session options (src/dnd/storage/sessions.py SessionOptions).
+export interface SessionOptions {
+  whisper: boolean;
+  players: number;
+  view_mode: ViewMode;
+  picture_interval_s: number;
+  seed?: AdventureSeed | null;
+}
+
+export interface CampaignSummary {
+  id: string;
+  name: string;
+  sessions: number;
+}
+
+export interface Player {
+  seat: string;
+  label: string;
+  character_id: string | null;
+  name: string | null;
+  avatar_image_id: string | null;
+}
+
+// The parts of the game state (section 3) the pages read so far.
+export interface GameState {
+  status: SessionStatus;
+  version: number;
+  players: Player[];
+  scene: { title: string; detail: string };
+  activity: { title: string; detail: string };
+}
+
+export interface SavedCharacter {
+  character_id: string;
+  name: string;
+  avatar_url: string | null;
+}
+
+// GET /api/sessions/current (src/dnd/game/views.py build_parent_view).
+export interface ParentView {
+  campaign: { id: string; name: string };
+  session: { id: string; name: string; options: SessionOptions };
+  state: GameState;
+  suggestions: unknown[];
+  story_so_far: string;
+  saved_characters: SavedCharacter[];
+  // Seats (and "party") that have a live child token.
+  paired_seats: string[];
+}
+
+export interface PairingCode {
+  code: string;
+  expires_at: string;
+}
+
+export interface PairResponse {
+  token: string;
+  seat: string;
+}
+
+export interface ChildSeat {
+  seat: string;
+  name: string | null;
+  avatar_url: string | null;
+}
+
+export interface ChildActionSet {
+  id: string;
+  prompt: string;
+  choices: string[];
+  my_pick: number | null;
+  quick: boolean;
+}
+
+// GET /api/child/view (src/dnd/game/views.py build_child_view, CHILD_VIEW_KEYS).
+// tests/test_frontend_types.py compares these keys with the backend's, in order.
+export interface ChildView {
+  status: SessionStatus;
+  version: number;
+  view_mode: ViewMode;
+  me: ChildSeat | null;
+  party: ChildSeat[];
+  scene_title: string;
+  main_image_url: string | null;
+  action_set: ChildActionSet | null;
+  turn: { current_name: string; mine: boolean } | null;
+}

@@ -1,7 +1,8 @@
 """Auth routes: status, PIN setup and login, and child-device pairing.
 
 ``GET /api/auth/status``, ``POST /api/auth/pin/setup``, ``POST /api/auth/pin/login``,
-``POST /api/auth/pairing-codes`` (parent token: a code for a seat of the open session) and
+``POST /api/auth/pairing-codes`` (parent token: a code for a seat of the open session that has a
+player, or for ``party`` when the session's view mode is ``party``; :func:`check_pairable`) and
 ``POST /api/auth/pair`` (no token: trade a code for a child token; rate limited with lockout,
 ``core/pairing.py``).
 
@@ -55,9 +56,11 @@ from dnd.core.errors import (
     PinLockedError,
     PinNotSetError,
     PinSetupLoopbackOnlyError,
+    SeatNotPairableError,
 )
 from dnd.core.pairing import (
     PAIR_SEAT_RE,
+    PARTY_SEAT,
     PairRateLimiter,
     cancel_live_codes,
     format_time,
@@ -75,6 +78,9 @@ from dnd.core.pin import (
 )
 from dnd.core.pin_rate_limit import KeyedPinRateLimiter, PinRateLimiter, client_key
 from dnd.core.pubsub import PubSub
+from dnd.game.engine import Engine
+from dnd.game.views import VIEW_MODE_PARTY, seat_fits_view_mode, session_view_mode
+from dnd.storage.sessions import read_session
 from dnd.ws.envelope import build_envelope
 from dnd.ws.topics import Topic, notice_payload
 
@@ -267,6 +273,25 @@ def post_pin_login(
     return {"token": _sign_in(conn, now)}
 
 
+def check_pairable(engine: Engine, session: tuple[str, str], seat: str) -> None:
+    """Refuse (409 ``seat_not_pairable``) a code nobody could use (blocking: reads files).
+
+    A per-child session pairs one device per seat that has a player; a party session pairs one
+    shared screen (``party``) and no seat devices.
+    """
+    view_mode = session_view_mode(read_session(engine.paths, *session))
+    state = engine.peek_state(*session)
+    if seat_fits_view_mode(state, view_mode, seat):
+        return
+    if seat == PARTY_SEAT:
+        message = "this session has one device per child; pair each player's seat instead"
+    elif view_mode == VIEW_MODE_PARTY:
+        message = "this session uses one shared screen; pair it as the party screen"
+    else:
+        message = f"no player sits in seat {seat}; add the player first"
+    raise SeatNotPairableError(message)
+
+
 # Plain ``def`` routes: SQLite and the session lookup are blocking, so they run in the threadpool.
 @router.post("/pairing-codes")
 def post_pairing_code(
@@ -285,6 +310,7 @@ def post_pairing_code(
     current = engine.current_session_snapshot()
     if current is None:
         raise NoOpenSessionError("no session is open; open one before pairing devices")
+    check_pairable(engine, current, body.seat)
     with limiter.issuing() as issue_round:
         issued = issue_code(
             conn, campaign_id=current[0], session_id=current[1], seat=body.seat, now=now()
@@ -354,6 +380,7 @@ __all__ = [
     "CodeBody",
     "PinBody",
     "SeatBody",
+    "check_pairable",
     "enforce_pin_check",
     "get_pair_limiter",
     "get_pin_limiter",

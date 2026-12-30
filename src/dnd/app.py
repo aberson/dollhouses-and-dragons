@@ -16,6 +16,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from dnd.api import auth as auth_api
 from dnd.api import campaigns as campaigns_api
+from dnd.api import child as child_api
+from dnd.api import players as players_api
 from dnd.api import sessions as sessions_api
 from dnd.api.host_guard import (
     HostAllowListMiddleware,
@@ -250,6 +252,8 @@ def create_app(
     app.include_router(auth_api.router)
     app.include_router(campaigns_api.router)
     app.include_router(sessions_api.router)
+    app.include_router(players_api.router)
+    app.include_router(child_api.router)
     app.include_router(ws_server.build_router())
     add_frontend_routes(app, settings.frontend_dist)
     # Runs before every route, the WebSocket and the frontend pages: DNS-rebinding defense.

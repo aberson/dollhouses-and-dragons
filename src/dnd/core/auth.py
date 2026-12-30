@@ -239,6 +239,23 @@ def revoke_session_tokens(
     return cur.rowcount
 
 
+def live_child_seats(
+    conn: sqlite3.Connection,
+    campaign_id: str,
+    session_id: str,
+    *,
+    now: datetime | None = None,
+) -> list[str]:
+    """The seats of a session (``party`` included) that hold a live child token, sorted."""
+    rows = conn.execute(
+        "SELECT DISTINCT seat FROM auth_tokens WHERE scope = ? AND campaign_id = ? "
+        "AND session_id = ? AND revoked_at IS NULL AND expires_at > ? AND seat IS NOT NULL "
+        "ORDER BY seat",
+        (TokenScope.child.value, campaign_id, session_id, _isoformat_z(_now(now))),
+    ).fetchall()
+    return [str(row["seat"]) for row in rows]
+
+
 def prune_tokens(conn: sqlite3.Connection, *, now: datetime | None = None) -> int:
     """Delete expired and revoked token rows; returns how many were deleted.
 
@@ -266,6 +283,7 @@ __all__ = [
     "hash_token",
     "is_well_formed",
     "issue_token",
+    "live_child_seats",
     "prune_tokens",
     "revoke_session_tokens",
     "revoke_token",

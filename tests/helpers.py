@@ -8,6 +8,7 @@ one, and the rule is not relaxed for tests.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -54,16 +55,54 @@ class FakeMonotonic:
         self.value += seconds
 
 
-def open_session(client: TestClient, name: str = "Adventure 1") -> tuple[str, str]:
-    """Create a campaign and open its first session through the real routes (parent client)."""
+def open_session(
+    client: TestClient,
+    name: str = "Adventure 1",
+    *,
+    options: dict[str, object] | None = None,
+    players: tuple[str, ...] = (),
+) -> tuple[str, str]:
+    """Create a campaign and open its first session through the real routes (parent client).
+
+    ``players``: labels of players to add (seats ``p1``, ``p2``, ... in that order).
+    """
     response = client.post("/api/campaigns", json={"name": name})
     assert response.is_success, response.text
     cid = response.json()["id"]
     response = client.post(
-        f"/api/campaigns/{cid}/sessions", json={"name": "Session 1", "options": VALID_OPTIONS}
+        f"/api/campaigns/{cid}/sessions",
+        json={"name": "Session 1", "options": options or VALID_OPTIONS},
     )
     assert response.is_success, response.text
-    return cid, response.json()["id"]
+    sid = response.json()["id"]
+    for label in players:
+        added = client.post(f"/api/sessions/{sid}/players", json={"label": label})
+        assert added.is_success, added.text
+    return cid, sid
+
+
+def pair_child(
+    app: FastAPI, parent: TestClient, seat: str, peer: tuple[str, int] = ("192.168.1.30", 50000)
+) -> str:
+    """Issue a code for ``seat`` (parent) and trade it for a child token from a LAN device."""
+    response = parent.post("/api/auth/pairing-codes", json={"seat": seat})
+    assert response.status_code == 200, response.text
+    device = local_client(app, client=peer)
+    paired = device.post("/api/auth/pair", json={"code": response.json()["code"]})
+    assert paired.status_code == 200, paired.text
+    return str(paired.json()["token"])
+
+
+def read_events(app: FastAPI, cid: str, sid: str) -> list[dict[str, Any]]:
+    """The session's ``events.jsonl`` as written on disk."""
+    path = app.state.engine.paths.events_file(cid, sid)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines if line.strip()]
+
+
+EIGHT_PLAYERS: tuple[str, ...] = tuple(f"Child {letter}" for letter in "ABCDEFGH")
+EIGHT_SEATS: dict[str, object] = {**VALID_OPTIONS, "players": 8}
+PARTY_OPTIONS: dict[str, object] = {**VALID_OPTIONS, "view_mode": "party"}
 
 
 def append_event(
