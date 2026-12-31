@@ -6,12 +6,19 @@ import re
 
 from fastapi.testclient import TestClient
 
-from dnd.config import REPO_ROOT
+from dnd.config import REPO_ROOT, WS_PING_INTERVAL_DEFAULT_S
 from dnd.game.events import EVENT_TYPES, SUGGESTION_KINDS
 from dnd.game.views import CHILD_SEAT_KEYS, CHILD_VIEW_KEYS
 from helpers import open_session
 
 TYPES_TS = REPO_ROOT / "frontend" / "src" / "shared" / "types.ts"
+
+
+def test_child_silence_allows_two_server_ping_intervals() -> None:
+    source = (REPO_ROOT / "frontend/src/child/ws.ts").read_text(encoding="utf-8")
+    match = re.search(r"const CHILD_SILENCE_MS = ([\d_]+);", source)
+    assert match
+    assert int(match[1]) >= 2 * WS_PING_INTERVAL_DEFAULT_S * 1000
 
 
 def _ts_list(name: str) -> tuple[str, ...]:

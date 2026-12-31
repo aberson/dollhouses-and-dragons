@@ -164,6 +164,7 @@ non-zero when a watched element moved.
 ### Step 15: Child tablets leave an ended session
 - **Problem:** A child tablet whose connection died silently keeps showing the last action buttons after the session ends (F1).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `frontend/src/shared/wsClient.ts`, `frontend/src/shared/wsClient.test.ts`, `frontend/src/child/ws.ts`, `frontend/src/child/App.tsx`, `frontend/src/child/App.test.tsx`, `src/dnd/game/state.py`, `tests/test_state.py`, `tests/test_frontend_types.py`

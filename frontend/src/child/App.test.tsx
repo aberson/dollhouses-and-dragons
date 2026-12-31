@@ -473,6 +473,31 @@ describe("ChildApp", () => {
     expect(sockets).toHaveLength(1);
   });
 
+  it.each(["visibilitychange", "online", "pageshow"])("checks the view on %s", async (event) => {
+    window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+    let ended = false;
+    const calls = fakeServer({
+      "GET /api/child/view": () => ended
+        ? apiError(401, "auth_invalid")
+        : json(200, childView({ status: "playing", action_set: buttons() })),
+    });
+    render(<ChildApp />);
+    await screen.findByTestId("action-buttons");
+    ended = true;
+    if (event === "visibilitychange") {
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      act(() => document.dispatchEvent(new Event(event)));
+      expect(callsTo(calls, "GET", "/api/child/view")).toHaveLength(1);
+      visibility.mockReturnValue("visible");
+      act(() => document.dispatchEvent(new Event(event)));
+      visibility.mockRestore();
+    } else {
+      act(() => window.dispatchEvent(new Event(event)));
+    }
+    await screen.findByTestId("pair-screen");
+    expect(screen.queryByTestId("action-buttons")).toBeNull();
+  });
+
   it("goes back to pairing when the view is refused: token no longer valid", async () => {
     window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
     fakeServer({ "GET /api/child/view": () => apiError(401, "auth_invalid") });

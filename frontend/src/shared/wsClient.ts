@@ -75,6 +75,7 @@ export interface WsClientOptions {
   // onAuthRefused (parent: back to PIN login; child: back to pairing).
   clearToken?: () => void;
   onAuthRefused?: () => void;
+  silenceMs?: number;
   // Override hooks for tests:
   socketFactory?: (url: string) => WebSocket;
   setTimeoutImpl?: typeof setTimeout;
@@ -87,6 +88,7 @@ export class WsClient {
 
   private socket: WebSocket | null = null;
   private state: WsState = "idle";
+  private silenceTimer?: ReturnType<typeof setTimeout>;
   private attempt = 0;
   private stopped = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -109,6 +111,7 @@ export class WsClient {
 
   stop(): void {
     this.stopped = true;
+    clearTimeout(this.silenceTimer);
     this.clearReconnect();
     this.dropSocket();
     this.setState("closed");
@@ -161,6 +164,16 @@ export class WsClient {
     }
     this.socket = sock;
 
+    const watchSilence = () => {
+      if (this.opts.silenceMs === undefined) return;
+      clearTimeout(this.silenceTimer);
+      this.silenceTimer = setTimeout(() => {
+        this.dropSocket();
+        this.handleClose(undefined);
+      }, this.opts.silenceMs);
+    };
+    watchSilence();
+
     sock.onopen = () => {
       // Server contract: the first message is {"type":"auth", token}. Read a fresh token on
       // each open so a stale value is not reused.
@@ -182,6 +195,7 @@ export class WsClient {
     };
 
     sock.onmessage = (event: MessageEvent) => {
+      watchSilence();
       this.handleMessage(sock, event);
     };
 
@@ -247,6 +261,7 @@ export class WsClient {
   }
 
   private handleClose(code: number | undefined): void {
+    clearTimeout(this.silenceTimer);
     this.socket = null;
     this.setState("closed");
     if (this.stopped) return;

@@ -15,8 +15,10 @@ export type { Envelope, WsClientOptions, WsState } from "../shared/wsClient";
 // tests/test_ws.py checks this list).
 export const CHILD_TOPICS: readonly Topic[] = ["session.state"];
 
+export const CHILD_SILENCE_MS = 60_000;
+
 export class ChildWsClient extends WsClient {
   constructor(options: WsClientOptions) {
-    super(options, CHILD_TOPICS);
+    super({ ...options, silenceMs: CHILD_SILENCE_MS }, CHILD_TOPICS);
   }
 }

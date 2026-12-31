@@ -117,6 +117,7 @@ def _session_started(state: GameState, event: Event) -> None:
 
 def _session_ended(state: GameState, event: Event) -> None:
     state.encounter = None
+    state.action_set = None
     state.status = STATUS_ENDED
     state.avatar_references.clear()
 

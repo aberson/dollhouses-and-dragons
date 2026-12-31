@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { ChildWsClient } from "../child/ws";
+import { ParentWsClient } from "../parent/ws";
 import { wsUrl } from "./api";
 import { asWs, immediateTimers, makeFakeSocket, recordingTimers } from "./fakeSocket.testutil";
 import type { FakeSocket } from "./fakeSocket.testutil";
@@ -87,6 +89,50 @@ describe("the WebSocket URL", () => {
 });
 
 describe("WsClient", () => {
+  it.each([["child", true], ["parent", false]] as const)(
+    "watches for silence only on the child socket (%s)", (_role, child) => {
+      vi.useFakeTimers();
+      const socks: FakeSocket[] = [];
+      const calls: string[] = [];
+      const Client = child ? ChildWsClient : ParentWsClient;
+      const socket = new Client({
+        url: "ws://127.0.0.1/ws",
+        getToken: () => "token",
+        onEnvelope: () => undefined,
+        random: () => 0.5,
+        clearToken: () => calls.push("clear"),
+        onAuthRefused: () => calls.push("refused"),
+        socketFactory: (url) => {
+          const fake = makeFakeSocket(url);
+          socks.push(fake);
+          return asWs(fake);
+        },
+      });
+      try {
+        socket.start();
+        socks[0]!.triggerOpen();
+        for (let i = 0; i < 4; i++) {
+          vi.advanceTimersByTime(20_000);
+          socks[0]!.triggerMessage({ type: "ping" });
+        }
+        vi.advanceTimersByTime(59_999);
+        expect(socks[0]!.closed).toBe(false);
+        vi.advanceTimersByTime(1_001);
+        expect(socks[0]!.closed).toBe(child);
+        expect(socks).toHaveLength(child ? 2 : 1);
+        if (child) {
+          socks[1]!.triggerClose(1008);
+          vi.advanceTimersByTime(120_000);
+          expect(calls).toEqual(["clear", "refused"]);
+          expect(socks).toHaveLength(2);
+        }
+      } finally {
+        socket.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("on open sends auth first, then subscribe; it is open only after ready", () => {
     const { client: c, socks } = client();
     c.start();

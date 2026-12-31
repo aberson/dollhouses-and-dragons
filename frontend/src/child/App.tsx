@@ -112,6 +112,20 @@ function ChildScreen(props: ChildScreenProps): JSX.Element {
   }, [api, onUnpaired, reloads]);
 
   useEffect(() => {
+    const visible = () => {
+      if (document.visibilityState === "visible") reload();
+    };
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("online", reload);
+    window.addEventListener("pageshow", reload);
+    return () => {
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("online", reload);
+      window.removeEventListener("pageshow", reload);
+    };
+  }, [reload]);
+
+  useEffect(() => {
     const client = makeWs({
       getToken: () => api.tokens.get(),
       onEnvelope: (envelope) => {

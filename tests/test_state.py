@@ -182,6 +182,17 @@ def test_c11_initial_state() -> None:
     }
 
 
+def test_session_ended_clears_buttons() -> None:
+    script: list[tuple[str, dict[str, Any]]] = [
+        ("player_added", {"seat": "p1", "label": "Child A"}),
+        ("session_started", {}),
+        ("action_set_shown", {"prompt": "Go?", "choices": ["Go", "Wait"]}),
+        ("session_ended", {}),
+    ]
+    assert fold(_events(script[:-1])).action_set is not None
+    assert fold(_events(script)).action_set is None
+
+
 def test_c11_session_ended_and_unknown_references() -> None:
     script: list[tuple[str, dict[str, Any]]] = [
         ("character_set", {"seat": "p5", "character_id": "x", "name": "X"}),
