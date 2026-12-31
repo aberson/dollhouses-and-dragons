@@ -298,7 +298,8 @@ safely; `session_ended` is appended last; a second End is a no-op. The next sess
 campaign starts with that story, those characters and their avatars.
 
 **Kid safety.** The players are young children: an early reader and a pre-reader. The suggester's system
-prompt requires gentle, never frightening content; enemies are silly, not scary. The control,
+prompt requires gentle, never frightening content; enemies are silly, not scary. Pictures follow this rule
+unless the parent turns that picture rule off in Settings. The control,
 however, is the approval gate: no AI text or picture reaches a child screen without a parent
 approval event.
 

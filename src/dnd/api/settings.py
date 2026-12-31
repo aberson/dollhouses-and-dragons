@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
 
-from dnd.ai.prompts import DEFAULT_PICTURE_STYLE, PICTURE_SAFETY
+from dnd.ai.prompts import DEFAULT_PICTURE_STYLE, PICTURE_RULES
 from dnd.api.auth_dep import require_parent
 from dnd.api.deps import EngineDep
 from dnd.config import MAX_PICTURE_STYLE_CHARS, SETTING_LIMITS, TEXT_DEFAULTS, TEXT_MODEL_CHOICES
@@ -34,6 +34,9 @@ class ParentSettings(BaseModel):
     text_models: dict[str, ModelSelection] | None = None
     picture_interval_s: StrictInt | None = None
     picture_style: str | None = None
+    picture_rule_gentle: StrictBool = True
+    picture_rule_kind_creatures: StrictBool = True
+    picture_rule_no_words: StrictBool = True
     mic_paused: StrictBool | None = None
     pictures_paused: StrictBool | None = None
 
@@ -46,14 +49,14 @@ def get_settings(engine: EngineDep) -> dict[str, Any]:
         "limits": SETTING_LIMITS,
         "text_model_choices": TEXT_MODEL_CHOICES,
         "picture_style_default": DEFAULT_PICTURE_STYLE,
-        "picture_style_safety": PICTURE_SAFETY,
+        "picture_rules": [{"key": key, "sentence": text} for key, text in PICTURE_RULES.items()],
         "picture_style_max": MAX_PICTURE_STYLE_CHARS,
     }
 
 
 @router.put("")
 async def put_settings(engine: EngineDep, body: ParentSettings, request: Request) -> dict[str, Any]:
-    changes = body.model_dump(exclude_none=True)
+    changes = body.model_dump(exclude_none=True, exclude_unset=True)
     if body.picture_style is not None:
         changes["picture_style"] = strip_controls(body.picture_style)
         if len(changes["picture_style"]) > MAX_PICTURE_STYLE_CHARS:

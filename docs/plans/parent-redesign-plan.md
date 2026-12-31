@@ -133,6 +133,7 @@ Search root for consumers: `src`, `frontend/src`, `tests`, `scripts` (Python and
 | Step size (RV6) | The Play frame and the tray pictures are two steps each (20 and 21, 27 and 28) | operator, 2026-12-30 (review) | A failed review holds up less | one step each: rejected |
 | Styling | Plain CSS file with variables | agent default | The frontend has no UI library and no linter; keep it that way | adding a component library: rejected |
 | Step numbering | Continue at 15 in `plan.md`'s sequence; this file holds the steps, `plan.md` points here | agent default | One canonical plan stays the entry; the detail does not double its size | inline in `plan.md`: larger file |
+| Picture rules | Three parent switches, on by default | operator, 2026-12-31 | Changes the earlier fixed nothing-scary rule for pictures only | Parent approval still applies to every picture |
 
 No consequential choice is unresolved.
 
@@ -385,6 +386,13 @@ non-zero when a watched element moved.
 - **Status:** DONE (2026-12-31)
 - **Produces:** A parent-only style shared by scene pictures, prepared pictures and avatars. Saving or restoring the built-in style takes effect on the next picture request. The safety and output rules stay fixed.
 - **Evidence:** Run `check_setup_lobby.py --settings-only` against a fresh demo server. The Settings overlay measurements and local screenshots are under `docs/parent-redesign/evidence/step-32c/`.
+
+### Step 32d: Make the three picture rules optional in Settings
+
+- **Type:** code
+- **Status:** DONE (2026-12-31)
+- **Produces:** Three parent-only switches shared across sessions. Each switch applies immediately to new scene, timer, prepared and avatar picture requests. With all three enabled, prompts retain the original wording.
+- **Evidence:** Run `check_setup_lobby.py --settings-only` against a fresh demo server with `--out docs/parent-redesign/evidence/step-32d`. The JSON records first-view visibility and the local screenshot is `settings-window.png`.
 
 ### Step 33: Home screen
 - **Problem:** A returning parent cannot see what happened last time and must rebuild the session from an empty form (P2, P12).

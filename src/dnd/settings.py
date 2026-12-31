@@ -6,6 +6,7 @@ import json
 from contextlib import closing
 from typing import Any
 
+from dnd.ai.prompts import PICTURE_RULES
 from dnd.config import SETTING_LIMITS, TEXT_DEFAULTS
 from dnd.db import connect, db_path
 from dnd.storage.paths import DataPaths
@@ -26,6 +27,7 @@ def settings_values(
         suggestions_paused=False,
         mic_paused=False,
     )
+    values.update(dict.fromkeys(PICTURE_RULES, True))
     columns = {name: name for name in values}
     for field in ("picture_interval_s", "pictures_paused"):
         columns[field] = "/".join((*key, field)) if key else f"no-session/{field}"

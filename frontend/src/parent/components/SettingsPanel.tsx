@@ -15,6 +15,7 @@ const pauseFields = {
 } as const;
 type NumberField = keyof typeof numberFields;
 export type PauseField = keyof typeof pauseFields;
+type PictureRule = "picture_rule_gentle" | "picture_rule_kind_creatures" | "picture_rule_no_words";
 type Task = "suggest" | "summary";
 
 interface Model {
@@ -22,14 +23,14 @@ interface Model {
   model: string;
 }
 
-export interface SettingsValues extends Record<NumberField, number>, Record<PauseField, boolean> {
+export interface SettingsValues extends Record<NumberField, number>, Record<PauseField | PictureRule, boolean> {
   picture_style: string;
   text_models: Record<Task, Model>;
 }
 
 export interface SettingsSnapshot {
   picture_style_default: string;
-  picture_style_safety: string;
+  picture_rules: { key: PictureRule; sentence: string }[];
   picture_style_max: number;
   values: SettingsValues;
   limits: Record<NumberField, { min: number; max: number; default: number }>;
@@ -105,7 +106,17 @@ export function SettingsPanel({
           <button type="button" onClick={() => void saveStyle(style)}>Save style</button>
           <button type="button" onClick={() => void saveStyle("")}>Use the built-in style</button>
         </div>
-        <small>Always added: {snapshot.picture_style_safety}</small>
+        <h3>Also tell the picture tool</h3>
+        {snapshot.picture_rules.map(({ key, sentence }) => (
+          <label key={key} className="picture-rule">
+            <input type="checkbox" checked={snapshot.values[key]}
+              onChange={async (event) => {
+                setStyleFeedback("");
+                if (await onSave({ [key]: event.target.checked })) setStyleFeedback("Picture rule saved.");
+              }} />
+            {sentence}
+          </label>
+        ))}
         {styleFeedback && <p role="status">{styleFeedback}</p>}
       </fieldset>
       <fieldset disabled={busy}>

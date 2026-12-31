@@ -1,0 +1,39 @@
+{
+  "viewport": [
+    1366,
+    800
+  ],
+  "page_height": 800,
+  "horizontal_overflow": false,
+  "headings": [
+    "Settings",
+    "Also tell the picture tool",
+    "LIVE TRANSCRIPT",
+    "Session 1 Vellora",
+    "PLAYERS AND SCREENS",
+    "ADD A PLAYER (2 LEFT)",
+    "PICTURES FOR TONIGHT",
+    "TELL THE HELPER"
+  ],
+  "buttons": [
+    "Pause microphone",
+    "Settings",
+    "Sign out",
+    "Save style",
+    "Use the built-in style",
+    "Save settings",
+    "Close settings",
+    "Add player",
+    "Generate pictures",
+    "Give me an idea",
+    "Start"
+  ],
+  "main_button": "Start",
+  "main_button_inside_window": true,
+  "obsolete_text": [],
+  "rules_visible_and_checked": [
+    "Nothing scary, violent, gloomy or sad.",
+    "Any creature looks silly and kind.",
+    "No words, letters or numbers anywhere in the picture."
+  ]
+}

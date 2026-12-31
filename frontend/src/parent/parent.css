@@ -190,6 +190,8 @@ main[data-page=parent] .primary, .ask-footer [type=submit], .suggested-copy + bu
 main:has(.pin-card) { padding-top: clamp(28px, 13vh, 110px); }
 .settings-form { display: grid; gap: 10px; margin-bottom: 8px; }
 .settings-form fieldset { border: 1px solid var(--line); border-radius: 9px; min-width: 0; }
+.picture-style h3 { font-size: 1em; margin: 8px 0 4px; }
+.picture-rule { display: flex; align-items: baseline; gap: 6px; }
 .picture-style textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; font: inherit; }
 .picture-style small { display: block; margin: 4px 0; color: var(--soft); }
 .picture-style button { margin: 4px 6px 4px 0; }

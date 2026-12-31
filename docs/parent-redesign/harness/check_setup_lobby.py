@@ -85,9 +85,17 @@ def walk(page: Page, out: Path, settings_only: bool = False) -> bool:
     page.get_by_role("button", name="Settings", exact=True).click()
     page.get_by_role("button", name="Save settings").wait_for()
     expect(page.get_by_role("textbox", name="Picture style")).to_be_visible()
+    rules = page.get_by_role("group", name="Picture style").get_by_role("checkbox")
+    expect(rules).to_have_count(3)
+    for rule in rules.all():
+        expect(rule).to_be_checked()
+        expect(rule.locator("..")).to_be_in_viewport(ratio=1)
     record("settings", "Start")
     if settings_only:
         report = pages["settings"]
+        report["rules_visible_and_checked"] = rules.evaluate_all(
+            "inputs => inputs.map(input => input.labels[0].innerText.trim())"
+        )
         (out / "settings.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         return report["viewport"] == [1366, 800] and not report["horizontal_overflow"]
     page.get_by_role("button", name="Close settings").click()

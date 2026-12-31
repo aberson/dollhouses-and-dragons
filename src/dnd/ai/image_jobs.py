@@ -58,7 +58,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from dnd.ai.codex_cli import REFERENCE_FILENAME
-from dnd.ai.prompts import avatar_picture_prompt, scene_picture_prompt
+from dnd.ai.prompts import PICTURE_RULES, avatar_picture_prompt, scene_picture_prompt
 from dnd.ai.providers import (
     REASON_CANCELLED,
     REASON_NO_PICTURE,
@@ -366,8 +366,16 @@ class ImageJobQueue:
 
     # -- requests ----------------------------------------------------------------------------------
 
+    @staticmethod
+    def _disabled_rules(values: dict[str, Any]) -> frozenset[str]:
+        return frozenset(key for key in PICTURE_RULES if not values[key])
+
     def _decide_request(
-        self, state: GameState, seed: dict[str, Any] | None, style: str, origin: str = "parent"
+        self,
+        state: GameState,
+        seed: dict[str, Any] | None,
+        values: dict[str, Any],
+        origin: str = "parent",
     ) -> Sequence[tuple[str, object]]:
         require_playing(state)
         if len(state.open_jobs) >= self.max_open:
@@ -375,7 +383,9 @@ class ImageJobQueue:
                 f"{len(state.open_jobs)} pictures are already being made; wait for one to finish"
             )
         job_id = job_id_for(state.version + 1)
-        prompt = scene_picture_prompt(state, seed, style=style)
+        prompt = scene_picture_prompt(
+            state, seed, style=values["picture_style"], disabled_rules=self._disabled_rules(values)
+        )
         data = {"job_id": job_id, "purpose": PURPOSE_SCENE, "prompt": prompt, "origin": origin}
         return [("image_requested", data)]
 
@@ -427,7 +437,11 @@ class ImageJobQueue:
                 "origin": "parent",
                 "job_id": job_id_for(state.version + len(events) + 1),
                 "seat": seat,
-                "prompt": avatar_picture_prompt(player["name"], style=values["picture_style"]),
+                "prompt": avatar_picture_prompt(
+                    player["name"],
+                    style=values["picture_style"],
+                    disabled_rules=self._disabled_rules(values),
+                ),
             }
             if name:
                 data["reference"] = name
@@ -475,6 +489,7 @@ class ImageJobQueue:
                         "prompt": scene_picture_prompt(
                             GameState(scene={"title": title, "detail": ""}),
                             style=values["picture_style"],
+                            disabled_rules=self._disabled_rules(values),
                         ),
                         "job_id": job_id_for(state.version + offset),
                     },
@@ -498,7 +513,7 @@ class ImageJobQueue:
         events = await self.engine.transact(
             campaign_id,
             session_id,
-            lambda state: self._decide_request(state, options.get("seed"), values["picture_style"]),
+            lambda state: self._decide_request(state, options.get("seed"), values),
         )
         return self._start_job(campaign_id, session_id, events[-1])
 
@@ -546,9 +561,7 @@ class ImageJobQueue:
                 or len(state.open_jobs) >= self.max_open
             ):
                 raise _SkipPicture
-            return self._decide_request(
-                state, options.get("seed"), values["picture_style"], "timer"
-            )
+            return self._decide_request(state, options.get("seed"), values, "timer")
 
         try:
             events = await self.engine.transact(*key, decide)

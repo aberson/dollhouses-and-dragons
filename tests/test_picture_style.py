@@ -1,5 +1,7 @@
 """Picture prompts captured at the fake provider through the parent API."""
 
+import pytest
+
 from helpers import local_client, make_app, open_session, pair_child
 
 DEFAULT = (
@@ -44,6 +46,86 @@ def pictures(client, name="Vimrel"):
 
 def test_default_picture_prompts(client):
     assert pictures(client) == [DEFAULT + tail for tail in TAILS]
+
+
+RULE_KEYS = ("picture_rule_gentle", "picture_rule_kind_creatures", "picture_rule_no_words")
+LEAD_STYLE = (
+    "Make exactly one picture with your image generation tool. Style: a bright, gentle, "
+    "friendly children's storybook illustration for young children."
+)
+
+
+@pytest.mark.parametrize(
+    ("off", "suffix"),
+    [
+        (
+            ["picture_rule_gentle"],
+            " Any creature looks silly and kind."
+            " No words, letters or numbers anywhere in the picture.",
+        ),
+        (
+            ["picture_rule_kind_creatures"],
+            " Nothing scary, violent, gloomy or sad."
+            " No words, letters or numbers anywhere in the picture.",
+        ),
+        (
+            ["picture_rule_no_words"],
+            " Nothing scary, violent, gloomy or sad; any creature looks silly and kind.",
+        ),
+        (RULE_KEYS, ""),
+    ],
+)
+def test_picture_rule_prompts_and_restore(client, off, suffix):
+    route = "/api/settings"
+    client.put(route, json=dict.fromkeys(off, False)).raise_for_status()
+    assert pictures(client) == [LEAD_STYLE + suffix + tail for tail in TAILS]
+    sid = client.get("/api/sessions/current").json()["session"]["id"]
+    client.post(f"/api/sessions/{sid}/end").raise_for_status()
+    client.put(route, json=dict.fromkeys(off, True)).raise_for_status()
+    assert pictures(client, "Zuvrim") == [DEFAULT + tail for tail in TAILS]
+
+
+@pytest.mark.parametrize("key", RULE_KEYS)
+def test_picture_rules_require_strict_booleans(client, key):
+    route = "/api/settings"
+    original = client.get(route).json()["values"]
+    for invalid in ("false", 0, 1, None):
+        patch = {key: invalid, "picture_style": "pastels"}
+        assert client.put(route, json=patch).status_code == 422
+        assert client.get(route).json()["values"] == original
+
+
+def test_picture_rules_survive_sessions_restart_and_inflight_job(settings, authorize):
+    route = "/api/settings"
+    with local_client(make_app(settings)) as client:
+        authorize(client)
+        cid, sid = open_session(client, name="Mivrel", players=("Child A",))
+        child = {"X-Dnd-Token": pair_child(client.app, client, "p1")}
+        patch = {"picture_rule_gentle": False}
+        assert client.get(route, headers=child).status_code == 403
+        assert client.put(route, json=patch, headers=child).status_code == 403
+        jobs = client.app.state.image_jobs
+        jobs.provider.behaviour = "block"
+        client.post(
+            f"/api/campaigns/{cid}/shelf/pregenerate", json={"titles": ["Vimble"]}
+        ).raise_for_status()
+        try:
+            assert jobs.provider.started.acquire(timeout=10)
+            client.put(route, json=patch).raise_for_status()
+            client.put(route, json={"picture_rule_no_words": True}).raise_for_status()
+        finally:
+            jobs.provider.release.set()
+        client.portal.call(jobs.wait_idle)
+        assert jobs.provider.prompts == [DEFAULT + TAILS[1]]
+        client.post(f"/api/sessions/{sid}/start").raise_for_status()
+        client.post(f"/api/sessions/{sid}/end").raise_for_status()
+    with local_client(make_app(settings)) as client:
+        authorize(client)
+        suffix = (
+            " Any creature looks silly and kind."
+            " No words, letters or numbers anywhere in the picture."
+        )
+        assert pictures(client) == [LEAD_STYLE + suffix + tail for tail in TAILS]
 
 
 def test_saved_style_is_global_cleaned_and_restorable(settings, authorize):

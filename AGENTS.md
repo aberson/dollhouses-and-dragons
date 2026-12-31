@@ -50,7 +50,8 @@ data/              # runtime only, gitignored
 - **Storage and game:** `events.jsonl` per session is the append-only source of truth; game state
   is a fold over it (`game/state.py`). The event type list lives once in `game/events.py`.
 - **Approval gate:** the child view (`game/views.py`) is built only from approval events. Raw AI
-  output never reaches a child route or a file a child token can fetch.
+  output never reaches a child route or a file a child token can fetch. Picture prompts rule out
+  scary content unless the parent turns that picture rule off in Settings.
 - **Auth and realtime:** parent PIN to parent token; child devices pair with a 4-digit code for a
   seat-bound child token. WebSocket topics signal "re-fetch your view". A non-loopback bind
   without a PIN refuses to start.

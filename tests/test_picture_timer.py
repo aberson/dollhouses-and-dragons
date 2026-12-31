@@ -39,10 +39,15 @@ def test_timer_starts_only_when_playing(pacing, parent):
     tick(0)
     tick(29)
     assert queue.provider.prompts == []
-    parent.put("/api/settings", json={"picture_style": "Soft pastels"}).raise_for_status()
+    parent.put(
+        "/api/settings", json={"picture_style": "Soft pastels", "picture_rule_no_words": False}
+    ).raise_for_status()
     tick(1)
     assert len(queue.provider.prompts) == 1
-    assert '"Soft pastels"' in queue.provider.prompts[0]
+    prompt = queue.provider.prompts[0]
+    assert '"Soft pastels"' in prompt
+    assert "Nothing scary, violent, gloomy or sad; any creature looks silly and kind." in prompt
+    assert "No words, letters or numbers" not in prompt
     assert _state(parent)["pending_images"][0]["origin"] == "timer"
 
 

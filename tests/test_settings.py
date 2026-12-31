@@ -10,10 +10,20 @@ def test_settings_defaults_choices_and_persistence(client, settings, authorize):
     assert body["picture_style_default"] == (
         "a bright, gentle, friendly children's storybook illustration for young children"
     )
-    assert body["picture_style_safety"] == (
-        "Nothing scary, violent, gloomy or sad; any creature looks silly and kind. "
-        "No words, letters or numbers anywhere in the picture."
-    )
+    assert body["picture_rules"] == [
+        {
+            "key": "picture_rule_gentle",
+            "sentence": "Nothing scary, violent, gloomy or sad.",
+        },
+        {
+            "key": "picture_rule_kind_creatures",
+            "sentence": "Any creature looks silly and kind.",
+        },
+        {
+            "key": "picture_rule_no_words",
+            "sentence": "No words, letters or numbers anywhere in the picture.",
+        },
+    ]
     assert body["picture_style_max"] == 400
     assert body["limits"] == {
         "suggest_interval_s": {"min": 30, "max": 600, "default": 60},
@@ -29,6 +39,9 @@ def test_settings_defaults_choices_and_persistence(client, settings, authorize):
         "suggestions_paused": False,
         "pictures_paused": True,
         "picture_style": "",
+        "picture_rule_gentle": True,
+        "picture_rule_kind_creatures": True,
+        "picture_rule_no_words": True,
         "mic_paused": False,
         "text_models": {
             "suggest": {"provider": "claude", "model": "haiku"},
