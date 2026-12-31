@@ -30,6 +30,7 @@ answers 409 ``pair_codes_cancelled`` until the parent issues a new code, and par
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import math
@@ -61,6 +62,7 @@ from dnd.core.errors import (
 from dnd.core.pairing import (
     PAIR_SEAT_RE,
     PARTY_SEAT,
+    IssuedCode,
     PairRateLimiter,
     cancel_live_codes,
     format_time,
@@ -292,9 +294,10 @@ def check_pairable(engine: Engine, session: tuple[str, str], seat: str) -> None:
     raise SeatNotPairableError(message)
 
 
-# Plain ``def`` routes: SQLite and the session lookup are blocking, so they run in the threadpool.
+# Keep SQLite and the session lookup on a worker, and notify sockets on the event loop.
 @router.post("/pairing-codes")
-def post_pairing_code(
+async def post_pairing_code(
+    request: Request,
     _: Parent,
     body: SeatBody,
     conn: AuthDb,
@@ -307,16 +310,25 @@ def post_pairing_code(
     Issuing reopens pairing after a cancellation (:meth:`PairRateLimiter.issuing`); it resets
     the wrong-code count only when no other code is live.
     """
-    with engine.pairing_lock:
-        current = engine.current_session_snapshot()
-        if current is None:
-            raise NoOpenSessionError("no session is open; open one before pairing devices")
-        check_pairable(engine, current, body.seat)
-        with limiter.issuing() as issue_round:
-            issued = issue_code(
-                conn, campaign_id=current[0], session_id=current[1], seat=body.seat, now=now()
-            )
-            issue_round.other_live_codes = issued.other_live_codes
+
+    def issue() -> IssuedCode:
+        with engine.pairing_lock:
+            current = engine.current_session_snapshot()
+            if current is None:
+                raise NoOpenSessionError("no session is open; open one before pairing devices")
+            check_pairable(engine, current, body.seat)
+            with limiter.issuing() as issue_round:
+                issued = issue_code(
+                    conn, campaign_id=current[0], session_id=current[1], seat=body.seat, now=now()
+                )
+                issue_round.other_live_codes = issued.other_live_codes
+            return issued
+
+    issued = await asyncio.to_thread(issue)
+    if issued.revoked_tokens:
+        hub = request.app.state.pubsub
+        hub.revoke_tokens(issued.revoked_tokens)
+        hub.publish(build_envelope(Topic.session_state, {"devices_changed": True}))
     _logger.info("pairing code issued for seat %s", body.seat)
     return {"code": issued.code, "expires_at": format_time(issued.expires_at)}
 

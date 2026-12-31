@@ -55,6 +55,8 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
             boxes[selector] = box
         return boxes
 
+    if "device-open" in events:
+        page.get_by_role("region", name="Suggested question").wait_for(timeout=45_000)
     snapshots = {"initial": measure()}
     for event in events:
         if event.startswith("idea-"):
@@ -109,6 +111,13 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
             # Clicking a tab below the viewport scrolls the document. Compare document
             # geometry at the same scroll position used for the initial measurement.
             page.evaluate("window.scrollTo(0, 0)")
+        elif event == "device-open":
+            controls.get_by_role("button", name="Child A", exact=True).click()
+            page.get_by_role("dialog", name="Child A tablet").wait_for()
+        elif event == "device-close":
+            dialog = page.get_by_role("dialog", name="Child A tablet")
+            dialog.get_by_role("button", name="Close").click()
+            expect(dialog).to_have_count(0)
         elif event == "settings":
             controls.get_by_role("button", name="Settings", exact=True).click()
             page.get_by_role("dialog", name="Settings").wait_for()

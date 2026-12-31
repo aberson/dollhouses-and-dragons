@@ -566,17 +566,17 @@ async def _accept_and_serve(ws: WebSocket, ctx: WsContext, slot: ConnectionSlot)
     # Subscribe (with no topics) before checking the child's session, so a session that ends
     # after the check still reaches this subscriber through PubSub.revoke_session.
     sub = ctx.pubsub.subscribe(session=_session_of(subject))
+    sub.state.token_hash = hash_token(token)
     try:
-        if subject.scope is TokenScope.child:
-            is_open = await asyncio.to_thread(child_session_is_open, ctx.engine, subject)
-            if not is_open:
-                await _safe_close(ws, CLOSE_POLICY)
-                return
 
         async def still_valid() -> bool:
             return await asyncio.to_thread(
                 token_still_valid, ctx.db_path, ctx.engine, token, ctx.auth_now
             )
+
+        if subject.scope is TokenScope.child and (not await still_valid() or sub.revoked):
+            await _safe_close(ws, CLOSE_POLICY)
+            return
 
         await _serve(
             ws,

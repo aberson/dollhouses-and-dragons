@@ -58,6 +58,7 @@ class SubscriberState:
     session: SessionKey | None = None
     revoked: asyncio.Event = field(default_factory=asyncio.Event)
     seat: str | None = None
+    token_hash: str | None = None
     dropped: int = 0
     closed: bool = False
 
@@ -212,6 +213,11 @@ class PubSub:
             _logger.warning("pubsub: event loop closed; %s message dropped", envelope.topic.value)
             return False
         return True
+
+    def revoke_tokens(self, digests: tuple[str, ...]) -> None:
+        for state in self._subs:
+            if state.token_hash in digests:
+                state.revoked.set()
 
     def revoke_session(self, session: SessionKey) -> int:
         """Cut off every subscriber bound to ``session``; returns how many were cut off."""

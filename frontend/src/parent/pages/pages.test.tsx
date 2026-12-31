@@ -99,6 +99,32 @@ describe("optionsFromForm", () => {
   });
 });
 
+it("expires a device code in the open popover without another server signal", async () => {
+  const view = makeView({}, [player("p1", "Child A")]);
+  view.state.status = "playing";
+  view.devices.p1 = { paired: false, connected: false, last_seen: null };
+  const expires = Date.now() + 300000;
+  const calls = fakeServer(signedInRoutes({
+    "GET /api/sessions/current": () => json(200, view),
+    "POST /api/auth/pairing-codes": () => json(200, { code: "0235", expires_at: new Date(expires).toISOString() }),
+  }));
+  render(<ParentApp />);
+  await userEvent.click(await screen.findByRole("button", { name: "Child A" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Child A tablet" }));
+  vi.useFakeTimers();
+  try {
+    await act(async () => dialog.getByRole("button", { name: "New code" }).click());
+    expect(dialog.getByText("0235")).toBeTruthy();
+    expect(bodies(calls, "POST", "/api/auth/pairing-codes")).toEqual([{ seat: "p1" }]);
+    act(() => { vi.setSystemTime(expires); vi.advanceTimersByTime(500); });
+    expect(dialog.getByText("Code expired")).toBeTruthy();
+    expect(dialog.queryByText("0235")).toBeNull();
+    expect(dialog.getByRole("button", { name: "New code" })).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 describe("The suggested question", () => {
   it("holds the visible choices through a refresh and confirms replacement for the selected seat", async () => {
     const current = makeView({}, [player("p1", "Child A"), player("p2", "Child B")]);
@@ -507,6 +533,8 @@ describe("Play page", () => {
         turn: { current_name: "Captain Pebble", mine: p.seat === "p1" },
       };
     }
+    view.devices.p1 = { paired: true, connected: true, last_seen: null };
+    view.devices.p2 = { paired: true, connected: false, last_seen: null };
     const urls = fakeObjectUrls();
     try {
       fakeServer(signedInRoutes({
@@ -525,6 +553,8 @@ describe("Play page", () => {
       expect(now.queryByText("Up Captain Pebble")).toBeNull();
       const first = within(now.getByRole("region", { name: "Tablet p1" }));
       const second = within(now.getByRole("region", { name: "Tablet p2" }));
+      expect(first.queryByText("Not connected")).toBeNull();
+      expect(second.getByText("Not connected")).toBeTruthy();
       expect(first.getByText("Which way?")).toBeTruthy();
       expect(first.getByText("Down").dataset.picked).toBe("true");
       expect(first.getByText("Up").dataset.picked).toBe("false");

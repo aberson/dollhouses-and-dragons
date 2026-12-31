@@ -341,6 +341,7 @@ non-zero when a watched element moved.
 ### Step 31: Reconnect a tablet during play
 - **Problem:** A child who closes the tab mid-play cannot rejoin, and two tablets can hold one seat (F4, F16).
 - **Type:** code
+- **Status:** DONE (2026-12-31)
 - **Issue:** #
 - **Flags:** --reviewers deep --isolation worktree
 - **Files:** `src/dnd/api/auth.py`, `src/dnd/core/auth.py`, `src/dnd/core/pairing.py`, `frontend/src/parent/play/DevicePopover.tsx`, `frontend/src/parent/shell/TopBar.tsx`, `frontend/src/parent/play/ChildMirror.tsx`, `tests/test_pairing.py`, `tests/test_auth.py`, `tests/test_ws.py`, `frontend/src/parent/pages/pages.test.tsx`

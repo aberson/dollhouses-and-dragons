@@ -40,7 +40,7 @@ export function NowBar({ api, view, onChanged }: Props) {
   return <section className="now-bar" aria-label="Now" data-testid="now-bar">
     <div><h2>On the tablets</h2><div className="mirror-row">
       {Object.entries(view.child_views).map(([seat, child]) =>
-        <ChildMirror key={seat} api={api} seat={seat} view={child} />)}
+        <ChildMirror key={seat} api={api} seat={seat} view={child} connected={!!view.devices[seat]?.connected} />)}
     </div></div>
     <div><h2>Scene</h2><strong>{state.scene.title || "No scene yet"}</strong>
       <p>{state.activity.title}</p>

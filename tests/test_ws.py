@@ -951,6 +951,31 @@ def test_c7_revoked_and_expired_tokens_cannot_connect(
             assert_closed(ws, CLOSE_POLICY)
 
 
+def test_new_code_replaces_only_the_chosen_seat_during_play(app, parent, session):
+    _, sid = session
+    parent.post(
+        f"/api/sessions/{sid}/players/p1/character", json={"character_name": "Velmip"}
+    ).raise_for_status()
+    old = _pair(app, parent)
+    other = _pair(app, parent, "p2")
+    parent.post(f"/api/sessions/{sid}/start").raise_for_status()
+    with authed(parent, old) as old_ws, authed(parent, other) as other_ws:
+        result = parent.post("/api/auth/pairing-codes", json={"seat": "p1"})
+        result.raise_for_status()
+        assert_closed(old_ws, 1008)
+        assert parent.get("/api/child/view", headers={"X-Dnd-Token": old}).status_code == 401
+        other_view = parent.get("/api/child/view", headers={"X-Dnd-Token": other}).json()
+        assert other_view["me"]["seat"] == "p2"
+        other_ws.send_json({"type": "subscribe", "topics": ["session.state"]})
+        assert other_ws.receive_json()["topics"] == ["session.state"]
+        device = local_client(app, client=CHILD_PEER)
+        replacement = device.post("/api/auth/pair", json={"code": result.json()["code"]}).json()
+        device.headers["X-Dnd-Token"] = replacement["token"]
+        me = device.get("/api/child/view").json()["me"]
+        assert (me["seat"], me["name"]) == ("p1", "Velmip")
+        assert device.post("/api/auth/pairing-codes", json={"seat": "p2"}).status_code == 403
+
+
 def test_c18_an_open_child_socket_is_closed_when_its_session_ends(
     app: FastAPI, parent: TestClient, session: tuple[str, str], now: FakeNow
 ) -> None:

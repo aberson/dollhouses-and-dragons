@@ -1,0 +1,51 @@
+{
+  "viewport": {
+    "width": 1366,
+    "height": 800
+  },
+  "passed": true,
+  "positions": {
+    "initial": {
+      "[data-testid=show-action-set]": {
+        "x": 236.0625,
+        "y": 710.59375,
+        "width": 244.21875,
+        "height": 21
+      },
+      "[data-testid=now-bar]": {
+        "x": 24,
+        "y": 115,
+        "width": 1318,
+        "height": 184
+      }
+    },
+    "device-open": {
+      "[data-testid=show-action-set]": {
+        "x": 236.0625,
+        "y": 710.59375,
+        "width": 244.21875,
+        "height": 21
+      },
+      "[data-testid=now-bar]": {
+        "x": 24,
+        "y": 115,
+        "width": 1318,
+        "height": 184
+      }
+    },
+    "device-close": {
+      "[data-testid=show-action-set]": {
+        "x": 236.0625,
+        "y": 710.59375,
+        "width": 244.21875,
+        "height": 21
+      },
+      "[data-testid=now-bar]": {
+        "x": 24,
+        "y": 115,
+        "width": 1318,
+        "height": 184
+      }
+    }
+  }
+}

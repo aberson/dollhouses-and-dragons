@@ -195,7 +195,7 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
           {banner}
           <TopBar key={sessionKey + "-bar"} api={api} sessionOpen view={view!}
             transcriptSessionId={view!.session.options.whisper ? view!.session.id : undefined}
-            heard={heard} onMicChanged={refreshTranscript} revision={reloads + transcriptRevision} onEnd={() => void endSession()} ending={ending} endError={endError} />
+            heard={heard} onDevicesChanged={reload} onMicChanged={refreshTranscript} revision={reloads + transcriptRevision} onEnd={() => void endSession()} ending={ending} endError={endError} />
           <Play key={sessionKey} api={api} view={view!} onChanged={reload}
             heard={heard} notices={<Notices notices={notices} onDismiss={dismissNotice} />} />
         </>

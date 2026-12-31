@@ -8,6 +8,7 @@ import { SettingsPanel } from "../components/SettingsPanel";
 import type { PauseField, SettingsSnapshot, SettingsValues } from "../components/SettingsPanel";
 import { HeardTab, useTranscript } from "../play/HeardTab";
 import { waitingCount } from "../play/WaitingTray";
+import { DevicePopover } from "../play/DevicePopover";
 import { MicPause } from "../components/MicPause";
 import { seatName } from "../play/AskBox";
 import type { ParentView } from "../../shared/types";
@@ -23,11 +24,13 @@ interface TopBarProps {
   endError?: string;
   heard?: ReturnType<typeof useTranscript>;
   onMicChanged?: () => void;
+  onDevicesChanged?: () => void;
 }
 
 export function TopBar({
-  api, sessionOpen, transcriptSessionId, revision = 0, view, onEnd, ending, endError, heard, onMicChanged,
+  api, sessionOpen, transcriptSessionId, revision = 0, view, onEnd, ending, endError, heard, onMicChanged, onDevicesChanged,
 }: TopBarProps): JSX.Element {
+  const [deviceSeat, setDeviceSeat] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
@@ -128,13 +131,15 @@ export function TopBar({
         {Object.entries(view.devices).map(([seat, device]) => {
           const player = view.state.players.find((p) => p.seat === seat);
           const label = player ? seatName(player) : "Shared tablet";
-          return <span className="device-chip" key={seat} data-connected={device.connected}
-            title={device.connected ? "Tablet connected" : "Not connected"}>{label}</span>;
+          return <DevicePopover key={seat} api={api} seat={seat} label={label} connected={device.connected}
+            open={deviceSeat === seat} refresh={() => onDevicesChanged?.()} toggle={() => {
+              setOpen(false); setConfirming(false); setDeviceSeat(deviceSeat === seat ? null : seat);
+            }} />;
         })}
         <span className="waiting-count">{waiting} waiting</span>
         <button type="button" aria-expanded={open} disabled={busy}
-          onClick={() => { setConfirming(false); setOpen(!open); }}>Settings</button>
-        <button type="button" disabled={ending} onClick={() => { setOpen(false); setConfirming(true); }}>
+          onClick={() => { setDeviceSeat(null); setConfirming(false); setOpen(!open); }}>Settings</button>
+        <button type="button" disabled={ending} onClick={() => { setDeviceSeat(null); setOpen(false); setConfirming(true); }}>
           End session
         </button>
       </div>

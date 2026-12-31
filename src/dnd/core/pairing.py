@@ -87,6 +87,7 @@ class IssuedCode:
     expires_at: datetime
     # Live codes of any seat that were already there when this one was issued.
     other_live_codes: int = 0
+    revoked_tokens: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +167,11 @@ def issue_code(
             "VALUES (?, ?, ?, ?, ?, ?)",
             (code, campaign_id, session_id, seat, created, format_time(expires_at)),
         )
+        revoked = conn.execute(
+            "UPDATE auth_tokens SET revoked_at = ? WHERE campaign_id = ? AND session_id = ? "
+            "AND seat = ? AND scope = 'child' AND revoked_at IS NULL RETURNING token_hash",
+            (created, campaign_id, session_id, seat),
+        ).fetchall()
     return IssuedCode(
         code=code,
         campaign_id=campaign_id,
@@ -174,6 +180,7 @@ def issue_code(
         created_at=now,
         expires_at=expires_at,
         other_live_codes=int(others),
+        revoked_tokens=tuple(row[0] for row in revoked),
     )
 
 
