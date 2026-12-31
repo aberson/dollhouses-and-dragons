@@ -197,6 +197,7 @@ non-zero when a watched element moved.
 ### Step 18: The parent view carries each seat's child view
 - **Problem:** The parent page cannot show what each child sees without re-deriving it.
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `src/dnd/game/views.py`, `src/dnd/api/sessions.py`, `frontend/src/shared/types.ts`, `tests/test_child_view.py`, `tests/test_api_campaigns.py`

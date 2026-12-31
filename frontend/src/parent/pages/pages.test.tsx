@@ -42,6 +42,7 @@ function makeView(options: Partial<SessionOptions> = {}, players: Player[] = [])
     story_so_far: "",
     saved_characters: [],
     paired_seats: [],
+    child_views: {},
   };
 }
 

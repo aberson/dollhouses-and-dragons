@@ -236,6 +236,56 @@ def test_c5_the_party_token_sees_every_seat_and_no_me(app: FastAPI, parent: Test
     assert [s["seat"] for s in _view(app, token)["party"]] == ["p1", "p2", "p3"]
 
 
+def test_party_mirror_matches_only_the_shared_device(app, parent):
+    open_session(parent, options=PARTY_OPTIONS, players=("Child A", "Child B"))
+    child = pair_child(app, parent, "party")
+    mirrors = parent.get("/api/sessions/current").json()["child_views"]
+    assert set(mirrors) == {"party"}
+    assert mirrors["party"] == _view(app, child)
+
+
+def test_parent_mirrors_match_the_paired_tablets_and_hide_unapproved_data(app, parent, session):
+    cid, sid = session
+    base = f"/api/sessions/{sid}"
+    first = pair_child(app, parent, "p1", CHILD_A_PEER)
+    second = pair_child(app, parent, "p2", CHILD_B_PEER)
+    _set_character(parent, sid, "p1", "Zulven")
+    parent.post(base + "/start").raise_for_status()
+    append_event(parent, cid, sid, "scene_set", {"title": "Mavora"})
+    for job, image in [("job-1", "img-0123456789ab.jpg"), ("job-2", "img-abcdef012345.jpg")]:
+        append_event(parent, cid, sid, "image_requested", {"job_id": job, "purpose": "scene"})
+        append_event(parent, cid, sid, "image_ready", {"job_id": job, "image_id": image})
+    append_event(parent, cid, sid, "image_approved", {"image_id": "img-0123456789ab.jpg"})
+    append_event(
+        parent, cid, sid, "suggestion_offered", {"suggestion": {"kind": "scene", "title": "Volnix"}}
+    )
+    append_event(parent, cid, sid, "encounter_started", {"order": [{"kind": "seat", "id": "p1"}]})
+    shown = parent.post(
+        base + "/action-sets",
+        json={"prompt": "Which?", "choices": ["Up", "Down"], "for_seat": "p1"},
+    )
+    shown.raise_for_status()
+    current = _view(app, first)["action_set"]["id"]
+    parent.post(
+        "/api/child/pick",
+        json={"action_set_id": current, "choice_index": 1},
+        headers={TOKEN_HEADER: first},
+    ).raise_for_status()
+    mirrors = parent.get("/api/sessions/current").json()["child_views"]
+    assert set(mirrors) == {"p1", "p2"}
+    assert mirrors["p1"] == _view(app, first)
+    assert mirrors["p2"] == _view(app, second)
+    assert mirrors["p1"]["action_set"]["my_pick"] == 1
+    assert mirrors["p2"]["action_set"] is None
+    assert mirrors["p1"]["turn"] == {"mine": True, "current_name": "Zulven"}
+    assert mirrors["p1"]["scene_title"] == "Mavora"
+    assert mirrors["p1"]["main_image_url"] == f"/api/files/{cid}/{sid}/img-0123456789ab.jpg"
+    assert "Volnix" not in json.dumps(mirrors)
+    assert "img-abcdef012345.jpg" not in json.dumps(mirrors)
+    assert parent.get("/api/sessions/current", headers={TOKEN_HEADER: first}).status_code == 403
+    assert "child_views" not in _view(app, first)
+
+
 def test_c5_status_follows_the_session(
     app: FastAPI, parent: TestClient, session: tuple[str, str]
 ) -> None:

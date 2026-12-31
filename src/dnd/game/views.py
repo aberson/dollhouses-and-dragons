@@ -169,6 +169,8 @@ def build_parent_view(
     """
     campaign = read_campaign(paths, campaign_id)
     session = read_session(paths, campaign_id, session_id)
+    mode = session_view_mode(session)
+    seats = [PARTY_SEAT] if mode == VIEW_MODE_PARTY else [p["seat"] for p in state.players]
     open_avatars = sorted(
         j["seat"] for j in state.jobs.values() if j["purpose"] == "avatar" and j["seat"]
     )
@@ -185,6 +187,12 @@ def build_parent_view(
         "saved_characters": saved_characters,
         "paired_seats": sorted(paired_seats),
         "open_avatar_seats": open_avatars,
+        "child_views": {
+            seat: build_child_view(
+                state, campaign_id=campaign_id, session_id=session_id, view_mode=mode, seat=seat
+            )
+            for seat in seats
+        },
     }
 
 

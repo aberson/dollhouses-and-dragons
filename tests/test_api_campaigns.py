@@ -210,6 +210,7 @@ def test_current_session_404_then_parent_view(
         "saved_characters",
         "paired_seats",
         "open_avatar_seats",
+        "child_views",
     }
     assert view["paired_seats"] == []
     assert view["open_avatar_seats"] == []
