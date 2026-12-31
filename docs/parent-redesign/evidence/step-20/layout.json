@@ -1,0 +1,57 @@
+{
+  "viewport": {
+    "width": 1366,
+    "height": 800
+  },
+  "passed": true,
+  "positions": {
+    "initial": {
+      "[data-testid=\"show-action-set\"]": {
+        "x": 170.75,
+        "y": 369.59375,
+        "width": 244.21875,
+        "height": 21
+      }
+    },
+    "suggestion": {
+      "[data-testid=\"show-action-set\"]": {
+        "x": 170.75,
+        "y": 369.59375,
+        "width": 244.21875,
+        "height": 21
+      }
+    },
+    "picture": {
+      "[data-testid=\"show-action-set\"]": {
+        "x": 170.75,
+        "y": 369.59375,
+        "width": 244.21875,
+        "height": 21
+      }
+    },
+    "notice": {
+      "[data-testid=\"show-action-set\"]": {
+        "x": 170.75,
+        "y": 369.59375,
+        "width": 244.21875,
+        "height": 21
+      }
+    },
+    "settings": {
+      "[data-testid=\"show-action-set\"]": {
+        "x": 170.75,
+        "y": 369.59375,
+        "width": 244.21875,
+        "height": 21
+      }
+    },
+    "end": {
+      "[data-testid=\"show-action-set\"]": {
+        "x": 170.75,
+        "y": 369.59375,
+        "width": 244.21875,
+        "height": 21
+      }
+    }
+  }
+}

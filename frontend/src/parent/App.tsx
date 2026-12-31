@@ -19,7 +19,8 @@ import { addNotice, Notices, parseNotice } from "./components/Notices";
 import type { NoticeItem } from "./components/Notices";
 import { PinLogin } from "./components/PinLogin";
 import { PinSetup } from "./components/PinSetup";
-import { ParentControls } from "./components/ParentControls";
+import "./parent.css";
+import { TopBar } from "./shell/TopBar";
 import { Ended } from "./pages/Ended";
 import { Lobby } from "./pages/Lobby";
 import { Play } from "./pages/Play";
@@ -130,10 +131,10 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   const sessionKey = view ? view.campaign.id + "/" + view.session.id : "setup";
   const banner = (
     <>
-      <ParentControls key={sessionKey} api={api} sessionOpen={!!view}
+      {page !== "play" && <TopBar key={sessionKey} api={api} sessionOpen={!!view}
         transcriptSessionId={view?.session.options.whisper ? view.session.id : undefined}
-        revision={reloads + transcriptRevision} />
-      <Notices notices={notices} onDismiss={dismissNotice} />
+        revision={reloads + transcriptRevision} />}
+      {page !== "play" && <Notices notices={notices} onDismiss={dismissNotice} />}
       {error !== null && page !== "error" ? (
         <p role="alert" data-testid="session-refresh-error" style={{ color: "#c0392b" }}>
           Could not refresh the session: {error}. Showing the last view.
@@ -189,11 +190,11 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
       return (
         <>
           {banner}
-          <Play key={sessionKey} api={api} view={view!} onChanged={reload} />
-          <button type="button" disabled={ending} onClick={() => void endSession()}>
-            {ending ? "Ending session..." : "End session"}
-          </button>
-          {endError && <p role="alert">{endError}</p>}
+          <TopBar key={sessionKey + "-bar"} api={api} sessionOpen view={view!}
+            transcriptSessionId={view!.session.options.whisper ? view!.session.id : undefined}
+            revision={reloads + transcriptRevision} onEnd={() => void endSession()} ending={ending} endError={endError} />
+          <Play key={sessionKey} api={api} view={view!} onChanged={reload}
+            notices={<Notices notices={notices} onDismiss={dismissNotice} />} />
         </>
       );
   }

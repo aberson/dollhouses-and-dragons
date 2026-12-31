@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiClient } from "../../shared/api";
 import { fakeServer, json } from "../../shared/fakeServer.testutil";
-import { ParentControls } from "./ParentControls";
+import { TopBar } from "../shell/TopBar";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -23,7 +23,7 @@ it("shows speech and sends the parent microphone pause and resume choices", asyn
     }),
   });
   const props = { api: new ApiClient(), transcriptSessionId: "session-001", sessionOpen: true };
-  const page = render(<ParentControls {...props} revision={0} />);
+  const page = render(<TopBar {...props} revision={0} />);
   expect(await screen.findByText("Follow the glimroot")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Pause microphone" }));
   expect(await screen.findByRole("button", { name: "Resume microphone" })).toBeTruthy();
@@ -31,6 +31,6 @@ it("shows speech and sends the parent microphone pause and resume choices", asyn
   await userEvent.click(screen.getByRole("button", { name: "Resume microphone" }));
   expect(await screen.findByRole("button", { name: "Pause microphone" })).toBeTruthy();
   text = "Open the lumfin door";
-  page.rerender(<ParentControls {...props} revision={1} />);
+  page.rerender(<TopBar {...props} revision={1} />);
   expect(await screen.findByText("Open the lumfin door")).toBeTruthy();
 });

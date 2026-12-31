@@ -42,3 +42,14 @@ Notes:
 - Set `PYTHONIOENCODING=utf-8` when printing page text on Windows.
 - Stop your servers when you finish (PowerShell):
   `Get-NetTCPConnection -LocalPort <port> -State Listen | % { Stop-Process -Id $_.OwningProcess -Force }`
+
+## Check Play layout
+
+Build the frontend, then start a demo server with a fresh empty scratch folder. From the repository
+root run the following against that server. The check sets up the parent PIN and two seats, starts
+play, and records browser measurements across arrivals and overlays.
+
+    uv run --with playwright python docs/parent-redesign/harness/check_layout.py --port 8471 --out docs/parent-redesign/evidence/step-20/
+
+Repeat `--watch` with a CSS selector to measure additional elements. Pass `--events` followed by
+event names to select a sequence. The command writes `layout.json` and exits nonzero on movement.

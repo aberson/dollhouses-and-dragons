@@ -5,7 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiClient } from "../../shared/api";
 import { apiError, callsTo, fakeServer, json } from "../../shared/fakeServer.testutil";
-import { ParentControls } from "./ParentControls";
+import { settings } from "./settings.testutil";
+import { TopBar } from "../shell/TopBar";
 import { SuggestionStrip } from "./SuggestionStrip";
 
 afterEach(() => {
@@ -53,28 +54,6 @@ it.each([200, 410, 503])("handles an approval response of %i", async (status) =>
   }
 });
 
-function settings() {
-  return {
-    values: {
-      suggest_interval_s: 55, drip_interval_s: 12, picture_interval_s: 90, suggestions_per_call: 3,
-      suggestions_paused: false, pictures_paused: false, mic_paused: false,
-      text_models: {
-        suggest: { provider: "claude", model: "haiku" }, summary: { provider: "claude", model: "sonnet" },
-      },
-    },
-    limits: {
-      suggest_interval_s: { min: 41, max: 93, default: 55 },
-      drip_interval_s: { min: 7, max: 17, default: 12 },
-      picture_interval_s: { min: 60, max: 150, default: 90 },
-      suggestions_per_call: { min: 2, max: 5, default: 3 },
-    },
-    text_model_choices: [
-      { provider: "claude", model: "haiku", label: "Claude Haiku" },
-      { provider: "claude", model: "sonnet", label: "Claude Sonnet" },
-      { provider: "codex", model: "test-small", label: "Codex small" },
-    ],
-  };
-}
 
 it("uses the supplied limits and model catalog, saves changes, and displays the server reply", async () => {
   const snapshot = settings();
@@ -88,7 +67,7 @@ it("uses the supplied limits and model catalog, saves changes, and displays the 
         suggest: { provider: "codex", model: "test-small" } } } }),
   });
   const user = userEvent.setup();
-  render(<ParentControls api={new ApiClient()} sessionOpen />);
+  render(<TopBar api={new ApiClient()} sessionOpen />);
   await user.click(screen.getByRole("button", { name: "Settings" }));
   const batch = await screen.findByRole<HTMLInputElement>("slider", { name: "Seconds between suggestion batches" });
   const drip = screen.getByRole<HTMLInputElement>("slider", { name: "Seconds between suggestion cards" });
@@ -114,7 +93,7 @@ it("retains edits on a failed save and protects the session-only picture interva
     "PUT /api/settings": () => apiError(503, "save_unavailable"),
   });
   const user = userEvent.setup();
-  render(<ParentControls api={new ApiClient()} sessionOpen={false} />);
+  render(<TopBar api={new ApiClient()} sessionOpen={false} />);
   await user.click(screen.getByRole("button", { name: "Settings" }));
   const picture = await screen.findByRole<HTMLInputElement>("slider", { name: "Seconds between pictures" });
   expect(picture.disabled).toBe(true);
@@ -153,7 +132,7 @@ it("reloads settings on reopen after a failed read", async () => {
   const snapshot = settings();
   const calls = fakeServer({ "GET /api/settings": () => available
     ? json(200, snapshot) : apiError(503, "unavailable") });
-  render(<ParentControls api={new ApiClient()} sessionOpen />);
+  render(<TopBar api={new ApiClient()} sessionOpen />);
   const button = screen.getByRole("button", { name: "Settings" });
   expect(calls).toHaveLength(0);
   await userEvent.click(button);
@@ -178,7 +157,7 @@ it("immediately writes all pause switches and retains the confirmed state on fai
       return json(200, { values: snapshot.values });
     },
   });
-  render(<ParentControls api={new ApiClient()} sessionOpen />);
+  render(<TopBar api={new ApiClient()} sessionOpen />);
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   const suggestions = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Pause suggestions" });
   const pictures = screen.getByRole<HTMLInputElement>("checkbox", { name: "Pause pictures" });
@@ -205,7 +184,7 @@ it("keeps both microphone controls synchronized through writes and outside chang
     }),
   });
   const props = { api, sessionOpen: true, transcriptSessionId: "session-001" };
-  const page = render(<ParentControls {...props} revision={0} />);
+  const page = render(<TopBar {...props} revision={0} />);
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   const mic = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Pause microphone" });
   const large = screen.getByRole<HTMLButtonElement>("button", { name: "Pause microphone" });
@@ -239,7 +218,7 @@ it("keeps both microphone controls synchronized through writes and outside chang
 
   snapshot.values.mic_paused = true;
   snapshot.values.suggestions_paused = true;
-  page.rerender(<ParentControls {...props} revision={1} />);
+  page.rerender(<TopBar {...props} revision={1} />);
   await waitFor(() => expect(mic.checked).toBe(true));
   expect(large.getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Pause suggestions" }).checked).toBe(true);
@@ -262,14 +241,14 @@ it("ignores a pre-write settings read and rechecks an outside signal received du
   vi.spyOn(api, "request").mockImplementation(() => new Promise((resolve) => {
     finishWrite = () => resolve({ values: written.values });
   }));
-  const page = render(<ParentControls api={api} revision={0} sessionOpen />);
+  const page = render(<TopBar api={api} revision={0} sessionOpen />);
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   const mic = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Pause microphone" });
   const pictures = screen.getByRole<HTMLInputElement>("checkbox", { name: "Pause pictures" });
-  page.rerender(<ParentControls api={api} revision={1} sessionOpen />);
+  page.rerender(<TopBar api={api} revision={1} sessionOpen />);
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   await userEvent.click(mic);
-  page.rerender(<ParentControls api={api} revision={2} sessionOpen />);
+  page.rerender(<TopBar api={api} revision={2} sessionOpen />);
   expect(get).toHaveBeenCalledTimes(2);
   await act(async () => finishWrite());
   await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
@@ -289,7 +268,7 @@ it.each([true, false])("keeps the write error after a lost pause reply (read suc
     },
     "GET /api/sessions/session-001/transcript": () => json(200, { status: "Listening", lines: [] }),
   });
-  render(<ParentControls api={new ApiClient()} sessionOpen transcriptSessionId="session-001" />);
+  render(<TopBar api={new ApiClient()} sessionOpen transcriptSessionId="session-001" />);
   const mic = screen.getByRole<HTMLButtonElement>("button", { name: "Pause microphone" });
   await waitFor(() => expect(mic.disabled).toBe(false));
   await userEvent.click(mic);
@@ -309,7 +288,7 @@ it("polls every five seconds only while settings are open and stops on unmount",
   });
   const reads = () => callsTo(calls, "GET", "/api/settings").length;
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-  const page = render(<ParentControls api={new ApiClient()} sessionOpen transcriptSessionId="session-001" />);
+  const page = render(<TopBar api={new ApiClient()} sessionOpen transcriptSessionId="session-001" />);
   await advance(10000);
   expect(reads()).toBe(1);
   const toggle = screen.getByRole("button", { name: "Settings" });

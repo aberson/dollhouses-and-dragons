@@ -219,6 +219,7 @@ non-zero when a watched element moved.
 ### Step 20: Play page frame and top bar
 - **Problem:** The Play page is four windows tall and moves by itself, so nothing can be read at a glance (P15, F7, F8, F13).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `frontend/src/parent/parent.css`, `frontend/src/parent/App.tsx`, `frontend/src/parent/shell/TopBar.tsx`, `frontend/src/parent/pages/Play.tsx`, `frontend/src/parent/components/ParentControls.tsx`, `frontend/src/parent/components/MicPause.tsx`, `frontend/src/parent/components/Notices.tsx`, `frontend/src/parent/components/SettingsPanel.tsx`, `frontend/src/parent/pages/pages.test.tsx`, `docs/parent-redesign/harness/check_layout.py`, `docs/parent-redesign/harness/README.md`

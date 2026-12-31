@@ -13,6 +13,7 @@ import type { Call, Route } from "../../shared/fakeServer.testutil";
 import type { ParentActionSet, ParentView, Player, SessionOptions } from "../../shared/types";
 import { MAX_BACKOFF_MS } from "../../shared/wsClient";
 import ParentApp from "../App";
+import { settings } from "../components/settings.testutil";
 import { optionsFromForm, DEFAULT_FORM } from "./Setup";
 
 const TOKEN = "T".repeat(43);
@@ -441,6 +442,45 @@ function playingView(actionSet: ParentActionSet | null = null): ParentView {
 }
 
 describe("Play page", () => {
+  it("keeps the microphone off when listening was not enabled for this session", async () => {
+    const view = playingView();
+    view.session.options.whisper = false;
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, view),
+      "GET /api/settings": () => json(200, settings()),
+    }));
+    render(<ParentApp />);
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await screen.findByRole("button", { name: "Save settings" });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Microphone off" }).disabled).toBe(true);
+    expect(calls.filter((call) => call.url.endsWith("/transcript"))).toHaveLength(0);
+  });
+
+  it.each([
+    ["Listening", false, "Listening"],
+    ["Not listening", true, "Microphone paused"],
+    ["Not listening. Check microphone and models.", false, "Not listening. Check microphone and models."],
+  ] as const)("shows confirmed microphone and tray status on a busy page: %s", async (status, paused, label) => {
+    const view = playingView({
+      id: "act-1", prompt: "Choose", choices: ["Go", "Wait"], picks: { p1: 0 }, for_seat: null,
+    });
+    view.state.encounter = { order: [{ kind: "seat", id: "p1" }], index: 0 };
+    view.state.pending_images = [{ image_id: "img-0123456789ab.jpg", purpose: "scene", seat: null }];
+    view.state.open_jobs = ["job-2"];
+    view.suggestions = ["Zulven", "Mavora"].map((title, i) => ({
+      id: "sug-" + (i + 1), kind: "scene", title, detail: "", expires_at: "2099-01-01T00:00:00Z",
+    }));
+    fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, view),
+      "GET /api/settings": () => json(200, { values: { mic_paused: paused } }),
+      "GET /api/sessions/session-001/transcript": () => json(200, { status, lines: [] }),
+    }));
+    render(<ParentApp />);
+    const controls = within(await screen.findByRole("region", { name: "Play controls" }));
+    expect(await controls.findByRole("button", { name: label })).toBeTruthy();
+    expect(controls.getByText("4 waiting")).toBeTruthy();
+  });
+
   it("shows the seed, sets the scene and activity and adds and removes NPCs and enemies", async () => {
     let view = playingView();
     const calls = fakeServer(
@@ -777,8 +817,14 @@ it("ends play, shows the saved story and returns to setup for the next session",
   });
   render(<ParentApp />);
   await userEvent.click(await screen.findByRole("button", { name: "End session" }));
-  expect(await screen.findByText(/end_failed/)).toBeTruthy();
+  expect(attempts).toBe(0);
+  await userEvent.click(screen.getByRole("button", { name: "Keep playing" }));
+  expect(screen.queryByRole("dialog", { name: "End session" })).toBeNull();
+  expect(attempts).toBe(0);
   await userEvent.click(screen.getByRole("button", { name: "End session" }));
+  await userEvent.click(screen.getByRole("button", { name: "End the session" }));
+  expect(await screen.findByText(/end_failed/)).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "End the session" }));
   const busy = screen.getByRole<HTMLButtonElement>("button", { name: "Ending session..." });
   expect(busy.disabled).toBe(true);
   await userEvent.click(busy);
