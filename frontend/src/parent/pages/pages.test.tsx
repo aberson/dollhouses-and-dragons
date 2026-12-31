@@ -95,6 +95,29 @@ describe("optionsFromForm", () => {
 });
 
 describe("Setup page", () => {
+  it("numbers the next session until the parent types a name", async () => {
+    fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => apiError(404, "no_open_session"),
+      "GET /api/campaigns": () => json(200, [
+        { id: "zulven", name: "Zulven", sessions: 2 },
+        { id: "mavora", name: "Mavora", sessions: 0 },
+      ]),
+    }));
+    const user = userEvent.setup();
+    render(<ParentApp />);
+    const earlier = await screen.findByRole("radio", { name: "Zulven (2 sessions)" });
+    const fresh = screen.getByRole("radio", { name: "Mavora (0 sessions)" });
+    const input = screen.getByTestId("session-name-input") as HTMLInputElement;
+    await user.click(earlier);
+    expect(input.value).toBe("Session 3");
+    await user.click(fresh);
+    expect(input.value).toBe("Session 1");
+    await user.clear(input);
+    await user.type(input, "The Zinvrel");
+    await user.click(earlier);
+    expect(input.value).toBe("The Zinvrel");
+  });
+
   it("creates a campaign and a session with the setup questions, then moves to the lobby", async () => {
     let view: ParentView | null = null;
     const calls = fakeServer(

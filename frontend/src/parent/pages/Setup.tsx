@@ -24,7 +24,7 @@ const SEED_MAX = 200;
 const NAME_MAX = 100;
 
 export interface SetupForm {
-  name: string;
+  name: string | null;
   whisper: boolean;
   players: number;
   viewMode: ViewMode;
@@ -37,7 +37,7 @@ export interface SetupForm {
 }
 
 export const DEFAULT_FORM: SetupForm = {
-  name: "Session 1",
+  name: null,
   whisper: true,
   players: 2,
   viewMode: "per-child",
@@ -128,6 +128,9 @@ export function Setup(props: SetupProps): JSX.Element {
     }
   }
 
+  const chosen = campaigns?.find((c) => c.id === campaignId) ?? null;
+  const name = form.name ?? `Session ${(chosen?.sessions ?? 0) + 1}`;
+
   async function createSession(e: FormEvent): Promise<void> {
     e.preventDefault();
     if (campaignId === null) return;
@@ -135,7 +138,7 @@ export function Setup(props: SetupProps): JSX.Element {
     setBusy(true);
     try {
       await api.post<{ id: string }>(`/api/campaigns/${campaignId}/sessions`, {
-        name: form.name,
+        name,
         options: optionsFromForm(form),
       });
       onSessionCreated();
@@ -146,7 +149,6 @@ export function Setup(props: SetupProps): JSX.Element {
     }
   }
 
-  const chosen = campaigns?.find((c) => c.id === campaignId) ?? null;
 
   return (
     <section data-testid="setup-page" style={{ maxWidth: 560, margin: "24px auto", padding: 16 }}>
@@ -200,7 +202,7 @@ export function Setup(props: SetupProps): JSX.Element {
           <span style={label}>Session name</span>
           <input
             data-testid="session-name-input"
-            value={form.name}
+            value={name}
             maxLength={NAME_MAX}
             onChange={(e) => update("name", e.target.value)}
           />

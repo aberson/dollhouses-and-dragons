@@ -186,6 +186,7 @@ non-zero when a watched element moved.
 ### Step 17: A new session takes the next name
 - **Problem:** Every new session is offered the name "Session 1" (F11).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `frontend/src/parent/pages/Setup.tsx`, `frontend/src/parent/pages/pages.test.tsx`
