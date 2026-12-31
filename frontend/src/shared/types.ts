@@ -123,6 +123,11 @@ export interface SessionOptions {
   seed?: AdventureSeed | null;
 }
 
+export interface CampaignStory {
+  story_so_far: string;
+  summary_pending: string | null;
+}
+
 export interface CampaignSummary {
   id: string;
   name: string;

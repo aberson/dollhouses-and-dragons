@@ -2,6 +2,7 @@
 
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,15 @@ from dnd.ai.prompts import suggestion_prompt, summary_prompt
 from dnd.config import MAX_STORY_CHARS
 from dnd.game import engine as engine_module
 from dnd.storage.images import write_picture
-from helpers import VALID_OPTIONS, append_event, open_session, pair_child, read_events
+from helpers import (
+    VALID_OPTIONS,
+    append_event,
+    local_client,
+    make_app,
+    open_session,
+    pair_child,
+    read_events,
+)
 
 
 def character(client, sid, seat, name):
@@ -174,25 +183,53 @@ def test_interrupted_end_retries_in_order(client, monkeypatch, boundary):
     with pytest.raises(OSError, match="interrupted before"):
         client.post(path)
     order = [
-        "session_summary",
-        "save_story",
         "save_characters",
         "remove_unapproved",
         "revoke",
         "append",
+        "session_summary",
+        "save_story",
     ]
+    ended = boundary in {"session_summary", "save_story"}
     assert steps == order[: order.index(boundary) + 1]
-    assert all(e["type"] != "session_ended" for e in read_events(app, cid, sid))
+    assert any(e["type"] == "session_ended" for e in read_events(app, cid, sid)) == ended
     assert client.get("/api/child/view", headers={"X-Dnd-Token": token}).status_code == (
-        401 if boundary == "append" else 200
+        401 if ended or boundary == "append" else 200
     )
     steps.clear()
     engine.forget(cid, sid)
     client.post(path).raise_for_status()
-    assert steps == order
+    assert steps == (order[-2:] if ended else order)
     assert client.get("/api/child/view", headers={"X-Dnd-Token": token}).status_code == 401
     assert [e["type"] for e in read_events(app, cid, sid)].count("session_ended") == 1
     assert len(app.state.suggester.providers["claude"].calls) == 1
+
+
+def test_startup_skips_unreadable_history(client, settings, authorize):
+    cid, sid = open_session(client)
+    client.post(f"/api/sessions/{sid}/end").raise_for_status()
+    paths = client.app.state.engine.paths
+    paths.campaign_dir("unfinished").mkdir()
+    events = paths.events_file(cid, sid)
+    events.write_bytes(b"damaged line\n" + events.read_bytes())
+    with local_client(make_app(settings)) as restarted:
+        authorize(restarted)
+        assert restarted.get(f"/api/campaigns/{cid}").json()["summary_pending"] is None
+
+
+def test_repeat_end_repairs_mismatched_checkpoint(client):
+    cid, sid = open_session(client)
+    base = f"/api/sessions/{sid}/end"
+    client.post(base).raise_for_status()
+    path = client.app.state.engine.paths.summary_file(cid, sid)
+    checkpoint = path.with_suffix(".checkpoint.json")
+    checkpoint.write_text(json.dumps({"seq": 0, "previous": ""}), encoding="utf-8")
+    assert client.get(f"/api/campaigns/{cid}").json()["summary_pending"] == "session-001"
+    client.app.state.suggester.providers["claude"].reply = "Recovered."
+    client.post(base).raise_for_status()
+    detail = client.get(f"/api/campaigns/{cid}").json()
+    assert detail["summary_pending"] is None
+    assert detail["story_so_far"] == "Recovered."
 
 
 def test_summary_fallback_contains_events_and_prior_story(client, monkeypatch):
@@ -207,12 +244,92 @@ def test_summary_fallback_contains_events_and_prior_story(client, monkeypatch):
         models.append(model)
         raise RuntimeError("fake unavailable")
 
+    notices = []
+    hub = client.app.state.pubsub
+    publish = hub.publish_threadsafe
+
+    def record(envelope, **kwargs):
+        if envelope.topic == "notices":
+            notices.append(envelope.payload)
+        return publish(envelope, **kwargs)
+
+    monkeypatch.setattr(hub, "publish_threadsafe", record)
     monkeypatch.setattr(client.app.state.suggester.providers["claude"], "generate", fail)
     client.post(f"/api/sessions/{sid}/end").raise_for_status()
     saved = client.get(f"/api/campaigns/{cid}").json()["story_so_far"]
+    assert notices == [
+        {"level": "warn", "source": "text", "message": "Saved a short event recap instead."}
+    ]
     assert "Unimble" not in saved
     assert models == ["sonnet"]
     assert "Earlier at Yemlin." in saved and "scene_set" in saved and "Ulvora" in saved
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_ending_releases_children_before_story(client, settings, authorize, monkeypatch, restart):
+    app = client.app
+    cid, sid = open_session(client, players=("Child A",))
+    character(client, sid, "p1", "Zinvrel")
+    avatar = picture(client, cid, sid, "avatar", b"approved portrait", approved=True)
+    pending = picture(client, cid, sid, "scene", b"unapproved", approved=False)
+    child = {"X-Dnd-Token": pair_child(app, client, "p1")}
+    paths = app.state.engine.paths
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(*args):
+        entered.set()
+        assert release.wait(15)
+        return "First story."
+
+    provider = app.state.suggester.providers["claude"]
+    with ThreadPoolExecutor(2) as pool, monkeypatch.context() as patch:
+        patch.setattr(provider, "generate", slow)
+        end = pool.submit(client.post, f"/api/sessions/{sid}/end")
+        try:
+            assert entered.wait(5)
+            assert client.get("/api/child/view", headers=child).status_code == 401
+            pick = client.post(
+                "/api/child/pick", headers=child, json={"action_set_id": "act-1", "choice_index": 0}
+            )
+            assert pick.status_code == 401
+            assert paths.character_avatar(cid, "zinvrel").read_bytes() == b"approved portrait"
+            assert paths.image_file(cid, sid, avatar).exists()
+            assert not paths.image_file(cid, sid, pending).exists()
+            assert client.get(f"/api/campaigns/{cid}").json()["summary_pending"] == "session-001"
+            if restart:
+                with local_client(make_app(settings)) as reopened:
+                    authorize(reopened)
+                    restored = reopened.get(f"/api/campaigns/{cid}").json()
+                    assert restored["summary_pending"] is None
+                    assert restored["story_so_far"] == '{"suggestions":[]}'
+                    assert restored["characters"][0]["name"] == "Zinvrel"
+            else:
+                creating = pool.submit(
+                    client.post,
+                    f"/api/campaigns/{cid}/sessions",
+                    json={"name": "Again", "options": VALID_OPTIONS},
+                )
+                with pytest.raises(TimeoutError):
+                    creating.result(0.2)
+        finally:
+            release.set()
+        end.result(5).raise_for_status()
+        if not restart:
+            assert creating.result(5).json() == {"id": "session-002"}
+    detail = client.get(f"/api/campaigns/{cid}").json()
+    assert detail["summary_pending"] is None
+    if restart:
+        assert paths.summary_file(cid, sid).read_text() == detail["story_so_far"]
+        assert detail["story_so_far"] == '{"suggestions":[]}'
+    else:
+        assert detail["story_so_far"] == "First story."
+        provider.reply = "Second story."
+        client.post("/api/sessions/session-002/end").raise_for_status()
+        assert client.get(f"/api/campaigns/{cid}").json()["summary_pending"] is None
+        summarizer.save_story(paths, cid, "Late first story.", "session-001")
+        assert client.get(f"/api/campaigns/{cid}").json()["story_so_far"] == "Second story."
+        client.post("/api/sessions/session-001/end").raise_for_status()
+        assert client.get(f"/api/campaigns/{cid}").json()["story_so_far"] == "Second story."
 
 
 def test_end_retry_names_its_campaign_when_session_numbers_repeat(client):
@@ -408,8 +525,8 @@ def test_new_events_invalidate_interrupted_summary(client, monkeypatch):
     append_event(client, cid, sid, "scene_set", {"title": "At Ulvona"})
     provider.reply = "They reached Ulvona."
     client.post(url).raise_for_status()
-    assert len(provider.calls) == 2
-    context = json.loads(provider.calls[1][0].splitlines()[-1])
+    assert len(provider.calls) == 1
+    context = json.loads(provider.calls[0][0].splitlines()[-1])
     assert context["earlier_story"] == "Earlier story."
     assert "At Ulvona" in context["events"]
     assert client.get(f"/api/campaigns/{cid}").json()["story_so_far"] == "They reached Ulvona."

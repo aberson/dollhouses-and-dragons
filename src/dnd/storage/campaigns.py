@@ -201,8 +201,12 @@ def avatar_url(campaign_id: str, character_id: str) -> str:
     return f"/api/files/{campaign_id}/characters/{character_id}"
 
 
-def save_story(paths: DataPaths, cid: str, summary: str) -> None:
+def save_story(paths: DataPaths, cid: str, summary: str, sid: str | None = None) -> None:
     campaign = read_campaign(paths, cid)
+    if sid is not None:
+        if campaign.get("story_session", "") > sid:
+            return
+        campaign["story_session"] = sid
     campaign["story_so_far"] = summary
     write_campaign(paths, campaign)
 

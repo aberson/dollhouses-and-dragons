@@ -76,6 +76,7 @@ def test_campaign_list_and_detail(client: TestClient, valid_options: dict[str, o
         "id": "adventure-1",
         "name": "Adventure 1",
         "story_so_far": "",
+        "summary_pending": None,
         "characters": [],
         "sessions": [{"id": "session-001", "name": "First night", "status": "lobby"}],
     }

@@ -175,6 +175,7 @@ non-zero when a watched element moved.
 ### Step 16: Ending clears the children's screens first
 - **Problem:** Ending a session writes the story summary before the session is marked ended, so buttons stay live for the whole summary wait (F2).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers deep --isolation worktree
 - **Files:** `src/dnd/api/sessions.py`, `src/dnd/api/campaigns.py`, `src/dnd/game/engine.py`, `src/dnd/ai/summarizer.py`, `src/dnd/storage/campaigns.py`, `src/dnd/main.py`, `frontend/src/shared/types.ts`, `tests/test_end_session.py`, `tests/test_ws.py`, `tests/test_api_campaigns.py`

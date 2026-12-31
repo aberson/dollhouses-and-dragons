@@ -4,6 +4,8 @@ import type { JSX } from "react";
 import { isAbortError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 
+import type { CampaignStory } from "../../shared/types";
+
 interface EndedProps {
   api: ApiClient;
   campaignId: string;
@@ -16,7 +18,7 @@ export function Ended({ api, campaignId, name, onContinue }: EndedProps): JSX.El
   const [error, setError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    api.get<{ story_so_far: string }>(`/api/campaigns/${campaignId}`, { signal: controller.signal })
+    api.get<CampaignStory>(`/api/campaigns/${campaignId}`, { signal: controller.signal })
       .then((campaign) => setStory(campaign.story_so_far))
       .catch((err: unknown) => { if (!isAbortError(err)) setError(true); });
     return () => controller.abort();

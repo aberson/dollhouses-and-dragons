@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Sequence
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, Field
 
 from dnd.ai.summarizer import prepare_end
@@ -154,17 +154,18 @@ async def post_end(
     _: Parent,
     engine: EngineDep,
     request: Request,
+    background: BackgroundTasks,
     campaign_id: str | None = None,
 ) -> dict[str, int]:
     """End once. A campaign id keeps a retry bound to the same campaign across new games."""
     cid, sid = await asyncio.to_thread(_end_key, engine, session_id, campaign_id)
-    providers = request.app.state.suggester.providers
     events = await engine.transact(
         cid,
         sid,
         lambda state: [("session_ended", {})],
-        prepare_end=lambda state: prepare_end(engine.paths, cid, sid, state, providers),
+        prepare_end=lambda state: prepare_end(engine.paths, cid, sid, state),
     )
+    background.add_task(request.app.state.summaries.finish, cid)
     if events:
         return {"version": events[-1].seq}
     await engine.recover_end_notifications((cid, sid))

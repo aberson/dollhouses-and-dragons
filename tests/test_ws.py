@@ -16,6 +16,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from typing import Any
@@ -900,6 +901,26 @@ def test_c18_an_open_child_socket_is_closed_when_its_session_ends(
         assert parent_ws.receive_json()["payload"] == {"version": event.seq}
         wait_for_subscribers(app, 1)
         assert_nothing_pending(parent_ws)
+
+
+def test_end_route_closes_child_socket_during_summary(app, parent, session, monkeypatch):
+    child = _pair(app, parent)
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(*args):
+        entered.set()
+        assert release.wait(10)
+        return "Zinvrel returned."
+
+    monkeypatch.setattr(app.state.suggester.providers["claude"], "generate", slow)
+    with authed(parent, child, ["session.state"]) as socket, ThreadPoolExecutor(1) as pool:
+        end = pool.submit(parent.post, f"/api/sessions/{session[1]}/end")
+        try:
+            assert entered.wait(5)
+            assert_closed(socket, 1008)
+        finally:
+            release.set()
+        end.result(5).raise_for_status()
 
 
 def test_c18_a_failing_session_ended_hook_does_not_fail_the_append(

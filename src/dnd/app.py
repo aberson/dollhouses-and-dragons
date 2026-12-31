@@ -21,6 +21,7 @@ from dnd.ai.codex_text import CodexTextProvider
 from dnd.ai.image_jobs import ImageJobQueue, startup_cleanup
 from dnd.ai.providers import FakeImageProvider, FakeTextProvider, ImageProvider, TextProvider
 from dnd.ai.suggester import Suggester
+from dnd.ai.summarizer import CampaignSummaries
 from dnd.api import auth as auth_api
 from dnd.api import campaigns as campaigns_api
 from dnd.api import child as child_api
@@ -49,9 +50,12 @@ from dnd.core.pin_rate_limit import KeyedPinRateLimiter
 from dnd.core.pubsub import PubSub
 from dnd.db import connect, db_path, init_db
 from dnd.game.engine import Engine
+from dnd.storage.campaigns import list_campaigns
 from dnd.storage.paths import DataPaths, resolve_inside
 from dnd.ws import server as ws_server
+from dnd.ws.envelope import build_envelope
 from dnd.ws.heartbeat import heartbeat_config
+from dnd.ws.topics import Topic, notice_payload
 
 log = logging.getLogger(__name__)
 
@@ -260,6 +264,15 @@ def create_app(
             log.info("removed %d leftover picture job folder(s) or staging file(s)", leftovers)
         # Producers on other threads publish through pubsub.publish_threadsafe onto this loop.
         pubsub.bind_loop(asyncio.get_running_loop())
+
+        def summary_notice() -> None:
+            payload = notice_payload("warn", "text", "Saved a short event recap instead.")
+            pubsub.publish_threadsafe(build_envelope(Topic.notices, dict(payload)))
+
+        summaries = CampaignSummaries(paths, providers, summary_notice)
+        app.state.summaries = summaries
+        for campaign in await asyncio.to_thread(list_campaigns, paths):
+            await asyncio.to_thread(summaries.finish, campaign.id)
         loop = asyncio.get_running_loop()
 
         def close_audio(cid: str, sid: str) -> None:

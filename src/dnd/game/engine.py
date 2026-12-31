@@ -620,7 +620,11 @@ class Engine:
         ]
 
     async def create_session(
-        self, campaign_id: str, name: object, options: SessionOptions
+        self,
+        campaign_id: str,
+        name: object,
+        options: SessionOptions,
+        finish_summary: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """Create the next session of a campaign; refused while any session is open."""
         validate_campaign_id(campaign_id)
@@ -631,6 +635,8 @@ class Engine:
             if open_now:
                 cid, sid = open_now[0]
                 raise SessionAlreadyOpenError(f"session {sid} of campaign {cid} is still open")
+            if finish_summary is not None:
+                await _finish_in_thread(finish_summary, campaign_id)
             record = await asyncio.to_thread(
                 create_session_files, self.paths, campaign_id, name, options, self.clock()
             )

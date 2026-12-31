@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
+from dnd.ai.summarizer import owed_summaries
 from dnd.api.auth_dep import Parent, require_parent
 from dnd.api.deps import EngineDep, PathsDep
 from dnd.config import MAX_NAME_LENGTH
@@ -76,6 +77,7 @@ def post_campaign(_: Parent, body: CreateCampaignBody, engine: EngineDep) -> dic
 
 @router.get("/{cid}")
 def get_campaign(campaign_id: CampaignId, _: Parent, paths: PathsDep) -> dict[str, Any]:
+    pending = next(owed_summaries(paths, campaign_id), None)
     record = read_campaign(paths, campaign_id)
     sessions = []
     for sid in list_session_ids(paths, campaign_id):
@@ -89,6 +91,7 @@ def get_campaign(campaign_id: CampaignId, _: Parent, paths: PathsDep) -> dict[st
     return {
         "id": campaign_id,
         "name": record.get("name", campaign_id),
+        "summary_pending": pending,
         "story_so_far": record.get("story_so_far", ""),
         "characters": saved_characters(paths, campaign_id),
         "sessions": sessions,
@@ -99,6 +102,8 @@ def get_campaign(campaign_id: CampaignId, _: Parent, paths: PathsDep) -> dict[st
 async def post_session(
     campaign_id: CampaignId, _: Parent, body: CreateSessionBody, engine: EngineDep, request: Request
 ) -> dict[str, Any]:
-    record = await engine.create_session(campaign_id, body.name, body.options)
+    record = await engine.create_session(
+        campaign_id, body.name, body.options, request.app.state.summaries.finish
+    )
     await request.app.state.audio.refresh()
     return {"id": record["id"]}
