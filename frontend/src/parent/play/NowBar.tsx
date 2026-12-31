@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ApiClient } from "../../shared/api";
 import type { ParentView, ShelfPicture } from "../../shared/types";
 import { ChildMirror } from "./ChildMirror";
@@ -9,6 +10,21 @@ interface Props { api: ApiClient; view: ParentView; pictures: ShelfPicture[]; on
 export function NowBar({ api, view, pictures, onChanged }: Props) {
   const { state } = view;
   const picture = pictures.find(p => p.shelf_id === state.main_image_id);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [undoError, setUndoError] = useState("");
+  async function undo(): Promise<void> {
+    setUndoBusy(true);
+    setUndoError("");
+    try {
+      await api.post(`/api/sessions/${view.session.id}/action-sets/${view.undo_action_set_id}/reopen`, {});
+      onChanged();
+    } catch (err) {
+      setUndoError(err instanceof Error ? err.message : "Could not undo this round.");
+      onChanged();
+    } finally {
+      setUndoBusy(false);
+    }
+  }
   const last = view.rounds[0];
   const actor = state.encounter?.order[state.encounter.index];
   const name = (seat: string) => {
@@ -30,7 +46,9 @@ export function NowBar({ api, view, pictures, onChanged }: Props) {
         actionSet={state.action_set} players={state.players} viewMode={view.session.options.view_mode}
         onChanged={onChanged} />
       {last && <p>Just now: {last.prompt} &mdash; {last.outcome ||
-        (last.result === "replaced" ? "Buttons replaced" : "Buttons taken down")}</p>}
+        (last.result === "replaced" ? "Buttons replaced" : "Buttons taken down")}
+        {view.undo_action_set_id === last.id && <button disabled={undoBusy} onClick={() => void undo()}>Undo</button>}</p>}
+      {undoError && <p role="alert">{undoError}</p>}
     </div>
     <div><h2>Turn</h2>{actor ? (actor.kind === "seat" ? name(actor.id) : actor.id) : "Free play"}
       {last?.advanced && actor && <p>Now it is {actor.kind === "seat" ? name(actor.id) : actor.id}'s turn.</p>}

@@ -27,6 +27,7 @@ EVENT_TYPES: Final[tuple[str, ...]] = (
     "action_set_shown",
     "action_picked",
     "action_resolved",
+    "action_reopened",
     "image_requested",
     "image_ready",
     "image_failed",

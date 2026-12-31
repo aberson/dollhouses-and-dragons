@@ -263,6 +263,7 @@ non-zero when a watched element moved.
 ### Step 24: Undo the last round
 - **Problem:** One wrong press on "This happens" clears both tablets with no way back.
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers deep --isolation worktree
 - **Files:** `src/dnd/game/events.py`, `src/dnd/game/state.py`, `src/dnd/api/play.py`, `frontend/src/shared/types.ts`, `frontend/src/parent/play/ButtonsUp.tsx`, `tests/test_play.py`, `tests/test_state.py`, `tests/test_encounter.py`, `frontend/src/parent/pages/pages.test.tsx`

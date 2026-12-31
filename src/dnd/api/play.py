@@ -309,7 +309,7 @@ def decide_encounter(state: GameState, body: EncounterBody) -> Sequence[tuple[st
     if state.encounter is None or body.order is not None:
         raise InvalidRequestError("next and end need an active encounter and no order")
     if body.op == "next":
-        return [("turn_advanced", {"index": next_turn_index(state.encounter)})]
+        return [("turn_advanced", {"index": next_turn_index(state.encounter), "manual": True})]
     return [("encounter_ended", {})]
 
 
@@ -349,6 +349,23 @@ def action_set_param(action_set: str) -> str:
 
 
 ActionSetId = Annotated[str, Depends(action_set_param)]
+
+
+@router.post("/{sid}/action-sets/{action_set}/reopen")
+async def post_reopen(
+    session_id: SessionId, wanted_id: ActionSetId, engine: EngineDep
+) -> dict[str, int]:
+    def decide(state: GameState) -> Sequence[tuple[str, object]]:
+        require_playing(state)
+        if state.undo is None or state.undo["action_set"]["id"] != wanted_id:
+            raise AppError(
+                "This round can no longer be reopened.", code="cannot_reopen", status=409
+            )
+        return [("action_reopened", {"action_set_id": wanted_id})]
+
+    key = await asyncio.to_thread(open_session_key, engine, session_id)
+    events = await engine.transact(*key, decide)
+    return {"version": events[-1].seq}
 
 
 @router.post("/{sid}/action-sets/{action_set}/resolve")

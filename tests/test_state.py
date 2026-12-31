@@ -69,11 +69,12 @@ SCRIPT: list[tuple[str, dict[str, Any]]] = [
     ("turn_advanced", {"index": 0}),
     ("encounter_ended", {}),
     ("shelf_image_shown", {"shelf_id": "img-bbbbbbbbbbbb.jpg"}),
+    ("action_reopened", {"action_set_id": "act-31"}),
 ]
 
 EXPECTED_DICT: dict[str, Any] = {
     "status": "playing",
-    "version": 42,
+    "version": 43,
     "encounter": None,
     "players": [
         {
@@ -180,6 +181,32 @@ def test_c11_initial_state() -> None:
         "steer_notes": [],
         "open_jobs": [],
     }
+
+
+@pytest.mark.parametrize(
+    "kind,data",
+    [
+        ("action_set_shown", {"prompt": "Again?", "choices": ["Go", "Wait"]}),
+        ("turn_advanced", {"index": 0, "manual": True}),
+        ("encounter_started", {"order": [{"kind": "seat", "id": "p1"}]}),
+        ("encounter_ended", {}),
+        ("player_added", {"seat": "p2", "label": "Child B"}),
+        ("enemy_added", {"name": "Zulven"}),
+        ("enemy_removed", {"name": "Zulven"}),
+        ("session_ended", {}),
+    ],
+)
+def test_changes_invalidate_undo_even_on_a_one_seat_turn(kind: str, data: dict[str, Any]) -> None:
+    script = [
+        ("player_added", {"seat": "p1", "label": "Child A"}),
+        ("session_started", {}),
+        ("encounter_started", {"order": [{"kind": "seat", "id": "p1"}]}),
+        ("action_set_shown", {"prompt": "Go?", "choices": ["Go", "Wait"]}),
+        ("action_resolved", {"action_set_id": "act-4", "outcome": "Go", "next_turn_index": 0}),
+    ]
+    before = fold(_events(script))
+    assert before.undo is not None
+    assert apply(before, Event(6, NOW, kind, data)).undo is None
 
 
 def test_rounds_retain_the_last_ten_including_older_resolution_events() -> None:

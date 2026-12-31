@@ -44,6 +44,7 @@ function makeView(options: Partial<SessionOptions> = {}, players: Player[] = [])
     saved_characters: [],
     paired_seats: [],
     rounds: [],
+    undo_action_set_id: null,
     child_views: {},
     devices: {},
   };
@@ -569,6 +570,26 @@ describe("Play page", () => {
     render(<ParentApp />);
     expect(await screen.findByText("Again: Float?")).toBeTruthy();
     expect(screen.getByText("Again: Cross?")).toBeTruthy();
+  });
+
+  it("offers Undo for a resolved round and drops it after a new set is shown", async () => {
+    const view = playingView();
+    view.undo_action_set_id = "act-1";
+    view.rounds = [{ id: "act-1", prompt: "Where?", choices: ["Up", "Down"], picks: {},
+      for_seat: null, result: "resolved", outcome: "Up" }];
+    const url = "/api/sessions/session-001/action-sets/act-1/reopen";
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, view),
+      ["POST " + url]: () => {
+        view.undo_action_set_id = null;
+        view.state.action_set = { ...view.rounds[0]!, id: "act-3" };
+        return apiError(409, "cannot_reopen");
+      },
+    }));
+    render(<ParentApp />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+    expect(bodies(calls, "POST", url)).toEqual([{}]);
   });
 
   it("confirms again when a pick arrives before the server writes", async () => {

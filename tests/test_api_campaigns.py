@@ -211,6 +211,7 @@ def test_current_session_404_then_parent_view(
         "paired_seats",
         "open_avatar_seats",
         "rounds",
+        "undo_action_set_id",
         "child_views",
         "devices",
     }

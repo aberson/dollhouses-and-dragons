@@ -52,6 +52,7 @@ CHILD_SOURCES = frozenset(
         "action_set_shown",
         "action_picked",
         "action_resolved",
+        "action_reopened",
         "encounter_started",
         "turn_advanced",
         "encounter_ended",

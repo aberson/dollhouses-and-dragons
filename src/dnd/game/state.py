@@ -46,6 +46,7 @@ class GameState:
     pending_images: list[dict[str, Any]] = field(default_factory=list)
     action_set: dict[str, Any] | None = None
     rounds: list[dict[str, Any]] = field(default_factory=list)
+    undo: dict[str, Any] | None = None
     encounter: dict[str, Any] | None = None
     steer_notes: list[str] = field(default_factory=list)
     last_picture_subject: tuple[object, ...] | None = None
@@ -296,6 +297,13 @@ def _action_resolved(state: GameState, event: Event) -> None:
     if current is not None and current["id"] == event.data.get("action_set_id"):
         # Keep resolution and its turn change durable in the same log record.
         # The subsequent turn_advanced notification repeats the absolute index.
+        state.undo = {
+            "action_set": current,
+            "turn_index": state.encounter["index"] if state.encounter else None,
+            "next_turn_index": event.data.get("next_turn_index"),
+            "seq": event.seq,
+            "oldest": state.rounds[-1] if len(state.rounds) == 10 else None,
+        }
         outcome = _text(event.data, "outcome")
         index = event.data.get("choice_index")
         _record_round(
@@ -307,6 +315,17 @@ def _action_resolved(state: GameState, event: Event) -> None:
         )
         _set_turn_index(state, event.data.get("next_turn_index"))
         state.action_set = None
+
+
+def _action_reopened(state: GameState, event: Event) -> None:
+    undo = state.undo
+    if undo and undo["action_set"]["id"] == event.data.get("action_set_id"):
+        state.action_set = undo["action_set"]
+        _set_turn_index(state, undo["turn_index"])
+        state.rounds.pop(0)
+        if undo["oldest"] is not None:
+            state.rounds.append(undo["oldest"])
+        state.undo = None
 
 
 def _image_requested(state: GameState, event: Event) -> None:
@@ -431,6 +450,7 @@ HANDLERS: Final[dict[str, _Handler]] = {
     "action_set_shown": _action_set_shown,
     "action_picked": _action_picked,
     "action_resolved": _action_resolved,
+    "action_reopened": _action_reopened,
     "image_requested": _image_requested,
     "image_ready": _image_ready,
     "image_failed": _image_failed,
@@ -455,6 +475,25 @@ def fold(events: Iterable[Event], start: GameState | None = None) -> GameState:
         handler = HANDLERS.get(event.type)
         if handler is None:
             raise ValueError(f"unknown event type: {event.type!r}")
+        if state.undo:
+            if event.type in {
+                "action_set_shown",
+                "encounter_started",
+                "encounter_ended",
+                "player_added",
+                "enemy_added",
+                "enemy_removed",
+                "session_ended",
+            }:
+                state.undo = None
+            elif event.type == "turn_advanced":
+                automatic = (
+                    event.seq == state.undo["seq"] + 1
+                    and event.data.get("index") == state.undo["next_turn_index"]
+                    and not event.data.get("manual")
+                )
+                if not automatic:
+                    state.undo = None
         handler(state, event)
         _retain_participants(state)
         state.version = event.seq

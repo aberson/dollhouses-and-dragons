@@ -183,6 +183,7 @@ def build_parent_view(
         },
         "state": state.to_dict(),
         "rounds": state.rounds,
+        "undo_action_set_id": state.undo["action_set"]["id"] if state.undo else None,
         "suggestions": [],
         "story_so_far": campaign.get("story_so_far", ""),
         "saved_characters": saved_characters,

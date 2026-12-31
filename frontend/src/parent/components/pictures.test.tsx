@@ -60,6 +60,7 @@ function view(
     saved_characters: [],
     paired_seats: [],
     rounds: [],
+    undo_action_set_id: null,
     child_views: {},
     devices: {},
   };

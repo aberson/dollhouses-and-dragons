@@ -17,6 +17,7 @@ export const EVENT_TYPES = [
   "action_set_shown",
   "action_picked",
   "action_resolved",
+  "action_reopened",
   "image_requested",
   "image_ready",
   "image_failed",
@@ -253,6 +254,7 @@ export interface ParentView {
   session: { id: string; name: string; options: SessionOptions };
   state: GameState;
   rounds: Array<ParentActionSet & { result: "resolved" | "taken_down" | "replaced"; outcome: string; choice_index?: number | null; advanced?: boolean }>;
+  undo_action_set_id: string | null;
   suggestions: Suggestion[];
   story_so_far: string;
   saved_characters: SavedCharacter[];

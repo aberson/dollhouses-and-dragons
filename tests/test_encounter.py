@@ -105,6 +105,59 @@ def test_rounds_record_picks_and_only_outcomes_use_the_turn(client):
     assert "rounds" not in device and "Cross?" not in json.dumps(device)
 
 
+@pytest.mark.parametrize(
+    "after",
+    ["undo", "show", "next", "end", "restart", "remove_enemy", "add_enemy", "session_end"],
+)
+def test_undo_restores_only_the_last_round(client, after):
+    _, _, base = setup(client)
+    app = client.app
+    child = {"X-Dnd-Token": pair_child(app, client, "p1")}
+    second = {"X-Dnd-Token": pair_child(app, client, "p2")}
+    start = {"op": "start", "order": ORDER}
+    client.post(base + "/encounter", json=start).raise_for_status()
+    buttons = base + "/action-sets"
+    body = {"prompt": "Where?", "choices": ["Up", "Down"], "for_seat": "p1"}
+    shown = client.post(buttons, json=body).json()["id"]
+    client.post(
+        "/api/child/pick", headers=child, json={"action_set_id": shown, "choice_index": 1}
+    ).raise_for_status()
+    device_before = client.get("/api/child/view", headers=child).json()
+    root = buttons + "/" + shown
+    client.post(root + "/resolve", json={"choice_index": 0}).raise_for_status()
+    reopen = root + "/reopen"
+    assert client.post(reopen, headers=child).status_code == 403
+    current = client.get("/api/sessions/current").json()
+    assert client.post(buttons + "/act-999/reopen").status_code == 409
+    assert current["undo_action_set_id"] == shown
+    assert current["state"]["encounter"]["index"] == 1
+    if after == "undo":
+        client.post(reopen).raise_for_status()
+        current = client.get("/api/sessions/current").json()
+        assert current["undo_action_set_id"] is None
+        assert current["rounds"] == []
+        assert current["state"]["encounter"]["index"] == 0
+        assert current["state"]["action_set"]["picks"] == {"p1": 1}
+        back = client.get("/api/child/view", headers=child).json()
+        assert back["action_set"] == device_before["action_set"]
+        assert back["turn"] == device_before["turn"]
+        assert client.get("/api/child/view", headers=second).json()["action_set"] is None
+    elif after == "show":
+        client.post(buttons, json=body).raise_for_status()
+    elif after == "next":
+        client.post(base + "/encounter", json={"op": "next"}).raise_for_status()
+    elif after in ("end", "restart"):
+        client.post(base + "/encounter", json={"op": "end"}).raise_for_status()
+        if after == "restart":
+            client.post(base + "/encounter", json=start).raise_for_status()
+    elif after == "session_end":
+        client.post(base + "/end").raise_for_status()
+    else:
+        name = "Zimblet" if after == "remove_enemy" else "Velrim"
+        client.post(base + "/state", json={"op": after, "name": name}).raise_for_status()
+    assert client.post(reopen).status_code == 409
+
+
 def test_encounter_from_play_to_free_play(client):
     cid, sid, base = setup(client)
     app = client.app
