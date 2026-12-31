@@ -151,36 +151,12 @@ export interface PendingPicturesProps {
 
 export function PendingPictures(props: PendingPicturesProps): JSX.Element {
   const { api, campaignId, sessionId, pending, openJobs, mainImageId, onChanged } = props;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function pictureNow(): Promise<void> {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.post<ImageRequestResponse>(`/api/sessions/${sessionId}/images/request`, {});
-      onChanged();
-    } catch (err) {
-      setError(message(err, REQUEST_ERRORS, "could not ask for a picture"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <section
       data-testid="pending-pictures"
       style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12, marginBottom: 12 }}
     >
       <h2 style={{ fontSize: 20, marginTop: 0 }}>Pictures</h2>
-      <button
-        type="button"
-        data-testid="picture-now"
-        disabled={busy}
-        onClick={() => void pictureNow()}
-      >
-        Picture now
-      </button>{" "}
       {props.jobs.map(job => (
         <p key={job.job_id} data-testid={`making-${job.job_id}`}>
           Making {job.purpose === "avatar" ? "avatar: " : ""}{job.title} ? <Elapsed since={job.requested_at} />
@@ -191,11 +167,6 @@ export function PendingPictures(props: PendingPicturesProps): JSX.Element {
         <span data-testid="pictures-in-progress">
           Making {openJobs} {openJobs === 1 ? "picture" : "pictures"}...
         </span>
-      )}
-      {error !== null && (
-        <p role="alert" data-testid="picture-request-error" style={{ color: "#c0392b" }}>
-          {error}
-        </p>
       )}
       {pending.length === 0 ? (
         <p data-testid="no-pending-pictures" style={{ color: "#777" }}>
@@ -228,4 +199,38 @@ export function PendingPictures(props: PendingPicturesProps): JSX.Element {
       )}
     </section>
   );
+}
+
+export function NewPicture({ api, sessionId, onChanged }: Pick<PendingPicturesProps, "api" | "sessionId" | "onChanged">): JSX.Element {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function pictureNow(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post<ImageRequestResponse>(`/api/sessions/${sessionId}/images/request`, {});
+      onChanged();
+    } catch (err) {
+      setError(message(err, REQUEST_ERRORS, "could not ask for a picture"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+      <button
+        type="button"
+        data-testid="picture-now"
+        disabled={busy}
+        onClick={() => void pictureNow()}
+      >
+        New picture
+      </button>{" "}
+      {error !== null && (
+        <p role="alert" data-testid="picture-request-error" style={{ color: "#c0392b" }}>
+          {error}
+        </p>
+      )}
+  </>;
 }

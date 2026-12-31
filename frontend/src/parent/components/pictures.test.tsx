@@ -176,6 +176,54 @@ describe("Pictures on the Play page", () => {
     }
   });
 
+  it("keeps the new picture request disabled until the server answers", async () => {
+    fakeServer(routes({ "GET /api/sessions/current": () => json(200, view()) }));
+    const previous = globalThis.fetch;
+    let finish!: (response: Response) => void;
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      String(input).endsWith("/images/request") ? new Promise(resolve => { finish = resolve; }) : previous(input, init));
+    render(<ParentApp />);
+    const button = await screen.findByRole<HTMLButtonElement>("button", { name: "New picture" });
+    await userEvent.click(button);
+    expect(button.disabled).toBe(true);
+    await userEvent.click(button);
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/images/request"))).toHaveLength(1);
+    await act(async () => finish(json(202, { job_id: "job-1", version: 10 })));
+    expect(button.disabled).toBe(false);
+  });
+
+  it("adds a picture kept for later to the strip and marks it when shown", async () => {
+    const current = view([scene(IMG_A)]);
+    const path = `/api/sessions/session-001/images/${IMG_A}/approve`;
+    const shelf = "/api/campaigns/adventure-1/shelf";
+    const url = `/api/files/adventure-1/shelf/${IMG_A}`;
+    const show = `/api/sessions/session-001/shelf/${IMG_A}/show`;
+    const entry = { title: "Rilvor", shelf_id: IMG_A, url, created_at: "2026-01-01T00:00:00Z" };
+    const calls = fakeServer(routes({
+      "GET /api/sessions/current": () => json(200, current),
+      ["GET " + shelf]: () => json(200, current.state.pending_images.length ? [] : [entry]),
+      ["GET " + url]: () => picture(),
+      [`GET ${FILES}/${IMG_A}`]: () => picture(),
+      ["POST " + path]: () => {
+        current.state.pending_images = [];
+        return json(200, { version: ++current.state.version });
+      },
+      ["POST " + show]: () => {
+        current.state.main_image_id = IMG_A;
+        return json(200, { version: ++current.state.version });
+      },
+    }));
+    render(<ParentApp />);
+    await userEvent.click(await screen.findByRole("button", { name: "Keep for later" }));
+    expect(callsTo(calls, "POST", path).map(call => call.body)).toEqual([{ keep_for_later: true }]);
+    const thumb = await screen.findByRole("button", { name: "Show Rilvor" });
+    expect(thumb.closest('[data-testid="now-bar"]')).toBeTruthy();
+    expect(thumb.getAttribute("aria-pressed")).toBe("false");
+    await userEvent.click(thumb);
+    await waitFor(() => expect(thumb.getAttribute("aria-pressed")).toBe("true"));
+    expect(callsTo(calls, "POST", show)).toHaveLength(1);
+  });
+
   it("explains a full queue", async () => {
     fakeServer(
       routes({

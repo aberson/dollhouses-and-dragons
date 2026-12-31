@@ -6,7 +6,6 @@
 // such as a child's pick or a finished picture.
 
 import { PregenerateBox } from "../components/PregenerateBox";
-import { ShelfStrip } from "../components/ShelfStrip";
 import { useEffect, useState } from "react";
 import type { JSX, ReactNode } from "react";
 
@@ -14,7 +13,7 @@ import { ApiError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 import { HeardTab, type useTranscript } from "../play/HeardTab";
 import { NowBar } from "../play/NowBar";
-import type { ParentView, ShelfPicture, Suggestion } from "../../shared/types";
+import type { ParentView, Suggestion } from "../../shared/types";
 import type { ShowButtons } from "../play/AskBox";
 import { AskBox, seatName } from "../play/AskBox";
 import { TurnOrderTab } from "../play/TurnOrderTab";
@@ -43,7 +42,6 @@ export function Play(props: PlayProps): JSX.Element {
     return "";
   }
   const [tab, setTab] = useState("Story");
-  const [pictures, setPictures] = useState<ShelfPicture[]>([]);
   const [replacement, setReplacement] = useState<{ show: ShowButtons; staleView?: ParentView } | null>(null);
   const recent = view.rounds.slice(0, 2);
   const shown = state.action_set;
@@ -71,7 +69,7 @@ export function Play(props: PlayProps): JSX.Element {
   useEffect(() => { document.scrollingElement?.scrollTo?.(0, 0); }, []);
   return (
     <section data-testid="play-page" className="play-grid" aria-label="Play">
-      <NowBar api={api} view={view} pictures={pictures} onChanged={onChanged} />
+      <NowBar api={api} view={view} onChanged={onChanged} />
       <div className="play-main">
         {replacement && replacement.staleView !== view && <section role="alertdialog" aria-label="Replace buttons">
           <p>{pickers.length ? pickers.join(" and ") + " already picked. Replacing the buttons loses those picks." : "The buttons have changed."}</p>
@@ -114,7 +112,6 @@ export function Play(props: PlayProps): JSX.Element {
           suggestions={view.suggestions.filter((card) => card.kind !== "character").reverse()}
           onChanged={onChanged}
         />
-        <ShelfStrip onPictures={setPictures} api={api} campaignId={campaign.id} sessionId={session.id} sceneTitle={state.scene.title} version={state.version} onChanged={onChanged} />
         <PregenerateBox api={api} campaignId={campaign.id} sessionId={session.id} pending={state.pending_images} onChanged={onChanged} />
         <PendingPictures
           api={api}

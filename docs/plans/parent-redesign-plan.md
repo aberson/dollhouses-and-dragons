@@ -307,6 +307,7 @@ non-zero when a watched element moved.
 ### Step 28: Approved pictures one press away
 - **Problem:** Showing a picture the campaign already has means scrolling to the shelf, and asking for a new one is in another panel (P8).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `frontend/src/parent/play/NowBar.tsx`, `frontend/src/parent/components/ShelfStrip.tsx`, `frontend/src/parent/components/PendingPictures.tsx`, `frontend/src/parent/parent.css`, `frontend/src/parent/components/pictures.test.tsx`

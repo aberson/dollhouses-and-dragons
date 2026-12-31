@@ -77,6 +77,16 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
         elif event == "suggestion":
             post(session + "/suggest-now", {}, token)
             page.get_by_role("article").first.wait_for(timeout=45_000)
+        elif event == "twelve-pictures":
+            shelf = f"/api/campaigns/{cid}/shelf"
+            titles = [f"Rilvor {letter}" for letter in "ABCDEFGHIJKL"]
+            post(shelf + "/pregenerate", {"titles": titles}, token)
+            for title in titles:
+                button = page.get_by_role("button", name=f"Approve {title} for shelf", exact=True)
+                button.click(timeout=90_000)
+            strip = page.get_by_role("region", name="Picture shelf")
+            expect(strip.get_by_role("button")).to_have_count(12)
+            page.evaluate("window.scrollTo(0, 0)")
         elif event == "making":
             page.get_by_test_id("picture-now").click()
             page.locator('[data-testid^="making-job-"]').first.wait_for()

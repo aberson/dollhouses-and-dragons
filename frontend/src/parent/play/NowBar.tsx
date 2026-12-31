@@ -3,12 +3,15 @@ import type { ApiClient } from "../../shared/api";
 import type { ParentView, ShelfPicture } from "../../shared/types";
 import { ChildMirror } from "./ChildMirror";
 
+import { ShelfStrip } from "../components/ShelfStrip";
+import { NewPicture } from "../components/PendingPictures";
 import { ButtonsUp } from "./ButtonsUp";
 
-interface Props { api: ApiClient; view: ParentView; pictures: ShelfPicture[]; onChanged: () => void }
+interface Props { api: ApiClient; view: ParentView; onChanged: () => void }
 
-export function NowBar({ api, view, pictures, onChanged }: Props) {
+export function NowBar({ api, view, onChanged }: Props) {
   const { state } = view;
+  const [pictures, setPictures] = useState<ShelfPicture[]>([]);
   const picture = pictures.find(p => p.shelf_id === state.main_image_id);
   const [undoBusy, setUndoBusy] = useState(false);
   const [undoError, setUndoError] = useState("");
@@ -40,6 +43,9 @@ export function NowBar({ api, view, pictures, onChanged }: Props) {
       <p>{state.activity.title}</p>
       <p>{picture && picture.title !== state.scene.title ? "Picture is still " : "Picture showing: "}
         {picture?.title ?? (state.main_image_id ? "Untitled picture" : "none")}</p>
+      <NewPicture api={api} sessionId={view.session.id} onChanged={onChanged} />
+      <ShelfStrip onPictures={setPictures} api={api} campaignId={view.campaign.id} sessionId={view.session.id}
+        sceneTitle={state.scene.title} mainImageId={state.main_image_id} version={state.version} onChanged={onChanged} />
     </div>
     <div><h2>Buttons up</h2>
       <ButtonsUp key={state.action_set?.id ?? "none"} api={api} sessionId={view.session.id}

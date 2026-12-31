@@ -1254,7 +1254,7 @@ it("reorders the shelf after a scene change and shows the chosen campaign pictur
     }));
     render(<ParentApp />);
     const panel = within(await screen.findByRole("region", { name: "Picture shelf" }));
-    const labels = () => panel.getAllByRole("button").map((button) => button.textContent);
+    const labels = () => panel.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
     await waitFor(() => expect(labels()).toEqual(["Show Vimble", "Show Rilvor"]));
     expect((await panel.findByRole<HTMLImageElement>("img", { name: "Vimble" })).src).toMatch(/^blob:/);
     expect(callsTo(calls, "GET", entries[1].url)[0].headers.get(TOKEN_HEADER)).toBe(TOKEN);
