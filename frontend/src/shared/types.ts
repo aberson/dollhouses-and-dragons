@@ -276,6 +276,7 @@ export interface ParentView {
   open_avatar_seats?: string[];
   child_views: Record<string, ChildView>;
   devices: Record<string, { paired: boolean; connected: boolean; last_seen: string | null }>;
+  suggested_set?: { prompt: string; choices: string[] } | null;
 }
 
 export interface PairingCode {

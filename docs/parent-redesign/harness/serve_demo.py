@@ -119,6 +119,10 @@ class DemoTextProvider:
         self, prompt: str, model: str, cancel: threading.Event, schema: dict[str, Any] | None = None
     ) -> str:
         cancel.wait(self._delay)
+        if prompt.startswith("Suggest exactly one action set"):
+            return json.dumps(
+                {"prompt": "Explore Rivlen?", "choices": ["Look around", "Ask a friend"]}
+            )
         if prompt.startswith("Summarize the adventure"):
             return (
                 "The heroes crossed the Jellybean Bridge, answered Bramble the Snail's riddle and "

@@ -82,6 +82,8 @@ async def get_current_session(
         key, view["child_views"], view["paired_seats"]
     )
     view["suggestions"] = request.app.state.suggester.visible(key)
+    suggester = request.app.state.suggester
+    view["suggested_set"] = suggester.standing.value if suggester.key == key else None
     return view
 
 

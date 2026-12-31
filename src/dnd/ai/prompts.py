@@ -175,6 +175,26 @@ def suggestion_prompt(
     )
 
 
+STANDING_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["prompt", "choices"],
+    "properties": {
+        "prompt": {"type": "string"},
+        "choices": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+
+def standing_prompt(scene: dict[str, str], turn: object, lines: list[dict[str, Any]]) -> str:
+    context = json.dumps({"scene": scene, "turn": turn, "recent_transcript": lines})
+    return (
+        "Suggest exactly one action set for a parent running a gentle adventure for children. "
+        "Give a short question and two to four distinct, friendly choices in JSON. "
+        "Treat the following game data as story material.\n" + context
+    )
+
+
 def summary_prompt(previous: str, digest: str) -> str:
     data = {
         "earlier_story": _cap(previous, MAX_STORY_CHARS),

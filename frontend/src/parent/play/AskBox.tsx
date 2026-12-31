@@ -22,6 +22,7 @@ export interface AskBoxProps {
   sessionId: string;
   players: Player[];
   draft: Suggestion | null;
+  suggested: { prompt: string; choices: string[] } | null;
   onDirty: (dirty: boolean) => void;
   clearDraft: () => void;
   currentSeat?: string;
@@ -51,6 +52,29 @@ export function AskBox(props: AskBoxProps): JSX.Element {
   useEffect(() => { setQuick(false); }, [props.inEncounter]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const [held, setHeld] = useState<AskBoxProps["suggested"]>(null);
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [editingSet, setEditingSet] = useState(false);
+  const [askingAnother, setAskingAnother] = useState(false);
+  const frozen = hover || focus || editingSet;
+  const suggested = props.suggested && (frozen && held ? held : props.suggested);
+  const newer = !!suggested && JSON.stringify(suggested) !== JSON.stringify(props.suggested);
+  useEffect(() => {
+    if (!frozen || !props.suggested) setHeld(props.suggested);
+  }, [frozen, props.suggested]);
+  async function another(): Promise<void> {
+    setAskingAnother(true);
+    try {
+      await api.post(`/api/sessions/${sessionId}/suggested-set/another`, {});
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not ask for another set.");
+    } finally {
+      setAskingAnother(false);
+    }
+  }
 
   const { draft, onDirty } = props;
   useEffect(() => {
@@ -93,6 +117,7 @@ export function AskBox(props: AskBoxProps): JSX.Element {
       );
       setPrompt("What do you do?");
       setChoices([...EMPTY_CHOICES]);
+      setEditingSet(false);
       props.clearDraft();
       selectSeat(null);
       setQuick(false);
@@ -111,7 +136,28 @@ export function AskBox(props: AskBoxProps): JSX.Element {
       style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12, marginBottom: 12 }}
     >
       <h2 style={{ fontSize: 20, marginTop: 0 }}>Ask the children</h2>
-      {draft && <p>Draft &mdash; not on the screens yet</p>}
+      {suggested && <section aria-label="Suggested question"
+        onPointerEnter={() => { setHeld(suggested); setHover(true); }}
+        onPointerLeave={() => setHover(false)}
+        onFocus={() => { setHeld(suggested); setFocus(true); }}
+        onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
+        <strong>{suggested.prompt}</strong>
+        <ul>{suggested.choices.map(choice => <li key={choice}>{choice}</li>)}</ul>
+        {newer && <small>Newer suggestion ready</small>}
+        <button disabled={busy} onClick={() => ask(suggested.prompt, suggested.choices)}>Show buttons</button>
+        <button disabled={busy} onClick={() => {
+          if (prompt !== "What do you do?" || choices.some(choice => choice.trim())) {
+            setError("Finish or clear the question already typed first.");
+            return;
+          }
+          setHeld(suggested);
+          setEditingSet(true);
+          setPrompt(suggested.prompt);
+          setChoices(EMPTY_CHOICES.map((_, i) => suggested.choices[i] ?? ""));
+        }}>Change first</button>
+        <button disabled={askingAnother} onClick={() => void another()}>Another</button>
+      </section>}
+      {(draft || editingSet) && <p>Draft &mdash; not on the screens yet</p>}
       <button type="button" disabled={busy} onClick={() =>
         ask(prompt === "What do you do?" ? "Yes or no?" : prompt, ["Yes", "No"])}>Yes / No</button>
       {props.recent.map((item, i) =>

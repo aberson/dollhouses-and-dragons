@@ -16,7 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from dnd.ai.prompts import SUGGESTION_SCHEMA, suggestion_prompt
+from dnd.ai.prompts import STANDING_SCHEMA, SUGGESTION_SCHEMA, standing_prompt, suggestion_prompt
 from dnd.ai.providers import TextProvider
 from dnd.api.play import ActionSetBody, ShowOptions, clean_action_set, decide_show, decide_state
 from dnd.api.players import decide_set_character
@@ -98,6 +98,81 @@ def parse_batch(raw: str, limit: int, state: GameState) -> tuple[list[Card], boo
     return valid, invalid
 
 
+class StandingSet:
+    """One parent-only suggestion and one independent provider call for the open session."""
+
+    def __init__(self) -> None:
+        self.value: Card | None = None
+        self.job: asyncio.Task[str] | None = None
+        self.cancel = threading.Event()
+        self.context: object = None
+        self.transcript: object = None
+        self.called_at = float("-inf")
+        self.ready_at = float("-inf")
+        self.another: Key | None = None
+
+    def clear(self) -> None:
+        self.cancel.set()
+        self.value = None
+        self.context = None
+        self.another = None
+
+    def tick(
+        self,
+        key: Key,
+        state: GameState,
+        lines: list[dict[str, Any]],
+        provider: TextProvider,
+        model: str,
+        now: float,
+        wake: asyncio.Event,
+    ) -> bool:
+        turn = current_turn(state)
+        actor = state.encounter["order"][state.encounter["index"]] if state.encounter else None
+        context = (dict(state.scene), actor, turn, state.rounds[0]["id"] if state.rounds else None)
+        changed = False
+        if self.job is not None and self.job.done():
+            try:
+                reply = self.job.result()
+                if self.context == context:
+                    data = json.loads(reply)
+                    if not isinstance(data, dict) or set(data) != {"prompt", "choices"}:
+                        raise ValueError("Invalid suggested set")
+                    result = clean_action_set(ActionSetBody.model_validate(data))
+                    if not result["prompt"]:
+                        raise ValueError("Missing suggested question")
+                    self.value = result
+                    self.ready_at = now
+                    changed = True
+            except Exception:
+                log.info("Standing suggestion unavailable")
+            self.job = None
+        if self.job is not None or now - self.called_at < 20:
+            return changed
+        if (
+            self.another != key
+            and context == self.context
+            and (lines == self.transcript or now - self.ready_at <= 60)
+        ):
+            return changed
+        self.another = None
+        self.context = context
+        self.transcript = list(lines)
+        self.called_at = now
+        self.cancel = threading.Event()
+        self.job = asyncio.create_task(
+            asyncio.to_thread(
+                provider.generate,
+                standing_prompt(state.scene, turn, lines),
+                model,
+                self.cancel,
+                STANDING_SCHEMA,
+            )
+        )
+        self.job.add_done_callback(lambda _: wake.set())
+        return changed
+
+
 class Suggester:
     def __init__(
         self, engine: Engine, audio: AudioPipeline, providers: dict[str, TextProvider]
@@ -119,6 +194,7 @@ class Suggester:
         self.job: asyncio.Task[str] | None = None
         self.cancel = threading.Event()
         self.batch_limit = 0
+        self.standing = StandingSet()
         self.force: Key | None = None
         self.wake = asyncio.Event()
 
@@ -128,6 +204,12 @@ class Suggester:
 
     def settings_changed(self, paused: bool) -> None:
         if paused:
+            had_set = self.standing.value is not None
+            self.standing.clear()
+            if had_set and self.key:
+                self.engine.publish(
+                    *self.key, Topic.suggestions, {"visible": self.visible(self.key)}
+                )
             self.discard_pending()
         self.wake.set()
 
@@ -151,6 +233,8 @@ class Suggester:
             self.engine.publish(*key, Topic.suggestions, {"visible": visible})
 
     def reset(self, key: Key | None, phase: str, now: float) -> None:
+        self.standing.clear()
+        self.standing.called_at = float("-inf")
         self.cancel.set()
         self.queue.clear()
         self.offers.clear()
@@ -187,6 +271,13 @@ class Suggester:
                 self.discard_pending()
                 self.publish(key)
                 return
+            lines = list(self.audio.recent) if self.audio.key == key else []
+            model = values["text_models"]["suggest"]
+            provider = self.providers[model["provider"]]
+            if phase == "playing" and self.standing.tick(
+                key, state, lines, provider, model["model"], now, self.wake
+            ):
+                self.engine.publish(*key, Topic.suggestions, {"visible": self.visible(key)})
             if self.job and self.job.done():
                 try:
                     reply = self.job.result()
@@ -224,7 +315,6 @@ class Suggester:
             if turn:
                 game["current_turn"] = turn["current_name"]
             del game["version"]  # An offered card alone must never trigger another provider call.
-            lines = list(self.audio.recent) if self.audio.key == key else []
             count = values["suggestions_per_call"]
             inputs = (game, options.get("seed"), campaign["story_so_far"], lines)
             if not forced and inputs == self.last_input:
@@ -236,8 +326,6 @@ class Suggester:
             self.last_call = now
             self.batch_limit = count
             self.cancel = threading.Event()
-            model = values["text_models"]["suggest"]
-            provider = self.providers[model["provider"]]
             self.job = asyncio.create_task(
                 asyncio.to_thread(
                     provider.generate, prompt, model["model"], self.cancel, SUGGESTION_SCHEMA
@@ -262,6 +350,9 @@ class Suggester:
 
     async def shutdown(self) -> None:
         self.cancel.set()
+        self.standing.cancel.set()
+        if self.standing.job:
+            await asyncio.gather(self.standing.job, return_exceptions=True)
         if self.job:
             await asyncio.gather(self.job, return_exceptions=True)
 

@@ -62,7 +62,7 @@ uv run python scripts/replay_transcript.py tests/fixtures/sample_session.txt --m
 
 ## Check the providers
 
-`uv run python scripts/smoke_real.py` starts a temporary app with audio disabled. It pairs a child, requests and approves a suggestion and a picture, verifies the child can fetch only the approved picture, and ends the session. It uses the signed-in Claude and Codex subscriptions and writes provider timings and the result to `.build-step/smoke-real.txt`. Use `--fake` for the offline check; its output is saved separately.
+`uv run python scripts/smoke_real.py` starts a temporary app with audio disabled. It pairs a child, requests an idea batch and a standing action set, approves a picture, verifies the child can fetch only the approved picture, and ends the session. It measures one idea batch, one standing set, one picture and one session summary. It uses the signed-in Claude and Codex subscriptions and writes provider timings and the result to `.build-step/smoke-real.txt`. Use `--fake` for the offline check; its output is saved separately.
 
 ## Data and privacy
 

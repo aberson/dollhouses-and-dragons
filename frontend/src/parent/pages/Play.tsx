@@ -76,7 +76,7 @@ export function Play(props: PlayProps): JSX.Element {
           <button onClick={() => setReplacement(null)}>Keep the current buttons</button>
           <button onClick={() => void send(replacement.show)}>Replace anyway</button>
         </section>}
-        <AskBox draft={draft?.kind === "action_set" ? draft : null} onDirty={setComposerDirty}
+        <AskBox suggested={view.suggested_set ?? null} draft={draft?.kind === "action_set" ? draft : null} onDirty={setComposerDirty}
           clearDraft={() => setDraft(null)} forSeat={forSeat} selectSeat={selectSeat} followsTurn={override === null} recent={recent} confirmShow={confirmShow} inEncounter={!!state.encounter}
           currentSeat={current?.kind === "seat" ? current.id : undefined}
           api={api}

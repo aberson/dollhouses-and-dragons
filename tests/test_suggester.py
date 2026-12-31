@@ -43,9 +43,11 @@ class Session:
 
         async def tick():
             await self.ai.tick()
+            if self.ai.standing.job:
+                await self.ai.standing.job
             if self.ai.job:
                 await self.ai.job
-                await self.ai.tick()
+            await self.ai.tick()
 
         self.client.portal.call(tick)
 
@@ -80,14 +82,18 @@ def game(settings, authorize, monkeypatch):
         yield Session(authorize(client), now)
 
 
+def batch_calls(provider):
+    return [call for call in provider.calls if not call[0].startswith("Suggest exactly one")]
+
+
 def test_live_intervals_drip_clean_inputs_and_pause(game):
     game.play()
     game.claude.reply = json.dumps([card(title=t) for t in ("Mim", "Rul", "Kiv", "Tes")])
     game.advance(29)
-    assert game.claude.calls == []
+    assert batch_calls(game.claude) == []
     game.put(suggest_interval_s=30)
     game.advance(1)
-    assert len(game.claude.calls) == 1
+    assert len(batch_calls(game.claude)) == 1
     assert [c["title"] for c in game.visible()] == ["Mim"]
     game.advance(14)
     assert len(game.visible()) == 1
@@ -100,15 +106,138 @@ def test_live_intervals_drip_clean_inputs_and_pause(game):
     game.advance(5)
     assert [c["title"] for c in game.visible()] == ["Mim", "Rul", "Kiv", "Tes"]
     game.advance(60)
-    assert len(game.claude.calls) == 1
+    assert len(batch_calls(game.claude)) == 1
     game.put(suggestions_paused=True)
     game.client.post(game.base + "/steer", json={"text": "The orchard glows"}).raise_for_status()
     game.advance(60)
-    assert len(game.claude.calls) == 1
+    assert len(batch_calls(game.claude)) == 1
     game.put(suggestions_paused=False)
     game.advance(0)
-    assert len(game.claude.calls) == 2
-    assert "The orchard glows" in game.claude.calls[-1][0]
+    assert len(batch_calls(game.claude)) == 2
+    assert "The orchard glows" in batch_calls(game.claude)[-1][0]
+
+
+def test_standing_set_refreshes_on_context_and_aged_speech(game, monkeypatch):
+    calls = []
+
+    def generate(prompt, model, cancel, schema):
+        if "suggestions" in schema["properties"]:
+            return '{"suggestions":[]}'
+        calls.append(prompt)
+        return json.dumps({"prompt": f"Which path {len(calls)}?", "choices": ["Hop", "Run"]})
+
+    monkeypatch.setattr(game.claude, "generate", generate)
+
+    def current():
+        return game.client.get("/api/sessions/current").json()["suggested_set"]
+
+    child = {"X-Dnd-Token": pair_child(game.client.app, game.client, "p1")}
+    another = game.base + "/suggested-set/another"
+    assert game.client.post(another).status_code == 409
+    assert game.client.post(another, headers=child).status_code == 403
+    sample = {"prompt": "Which path?", "choices": ["Hop", "Run"]}
+    assert game.client.post(game.base + "/action-sets", json=sample).status_code == 409
+    game.play()
+    assert current() == {"prompt": "Which path 1?", "choices": ["Hop", "Run"]}
+    view = game.client.get("/api/child/view", headers=child)
+    assert "suggested_set" not in view.json() and "Which path" not in view.text
+    for title in ("Nivrel", "Tivrel"):
+        game.client.post(game.base + "/state", json={"op": "set_scene", "title": title})
+        game.advance(9)
+    assert len(calls) == 1
+    game.advance(2)
+    assert current()["prompt"] == "Which path 2?" and "Tivrel" in calls[-1]
+    game.client.post(
+        game.base + "/encounter", json={"op": "start", "order": [{"kind": "seat", "id": "p1"}]}
+    ).raise_for_status()
+    game.advance(20)
+    assert current()["prompt"] == "Which path 3?"
+    shown = game.client.post(game.base + "/action-sets", json=current()).json()["id"]
+    assert game.client.get("/api/child/view", headers=child).json()["action_set"]["id"] == shown
+    game.client.post(
+        game.base + f"/action-sets/{shown}/resolve", json={"outcome": "They hop."}
+    ).raise_for_status()
+    game.advance(20)
+    assert current()["prompt"] == "Which path 4?"
+    game.ai.audio.key = (game.cid, game.sid)
+    game.ai.audio.recent.append({"ts": "now", "text": "Find the Rilven"})
+    game.advance(59)
+    assert len(calls) == 4
+    game.advance(2)
+    assert current()["prompt"] == "Which path 5?" and "Find the Rilven" in calls[-1]
+    game.client.post(another).raise_for_status()
+    game.advance(20)
+    assert current()["prompt"] == "Which path 6?"
+    game.put(suggestions_paused=True)
+    assert current() is None
+    game.client.post(another)
+    game.advance(200)
+    assert len(calls) == 6 and current() is None
+
+
+@pytest.mark.parametrize("change", ["scene", "pause"])
+def test_late_standing_set_does_not_return_after_a_change(game, monkeypatch, change):
+    started, finish = threading.Event(), threading.Event()
+    old = {"prompt": "Stale question?", "choices": ["Hop", "Run"]}
+
+    def generate(prompt, model, cancel, schema):
+        started.set()
+        finish.wait(5)
+        return json.dumps(old)
+
+    monkeypatch.setattr(game.claude, "generate", generate)
+    game.client.post(game.base + "/start").raise_for_status()
+    try:
+        game.client.portal.call(game.ai.tick)
+        assert started.wait(2)
+        if change == "scene":
+            game.client.post(game.base + "/state", json={"op": "set_scene", "title": "Rivlen"})
+        else:
+            game.put(suggestions_paused=True)
+            game.put(suggestions_paused=False)
+    finally:
+        finish.set()
+    game.advance(0)
+    assert game.client.get("/api/sessions/current").json()["suggested_set"] is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"prompt": "", "choices": ["Hop", "Run"]},
+        {"prompt": "Go?", "choices": ["Hop", "Run"], "quick": True},
+    ],
+)
+def test_standing_set_accepts_only_a_question_and_choices(game, bad):
+    game.claude.reply = json.dumps(bad)
+    game.play()
+    assert game.client.get("/api/sessions/current").json()["suggested_set"] is None
+
+
+def test_standing_call_can_run_while_idea_batch_is_busy(game, monkeypatch):
+    busy, standing, finish = threading.Event(), threading.Event(), threading.Event()
+
+    def generate(prompt, model, cancel, schema):
+        if "suggestions" in schema["properties"]:
+            busy.set()
+            finish.wait(8)
+            return '{"suggestions":[]}'
+        standing.set()
+        return '{"prompt":"How?","choices":["Hop","Run"]}'
+
+    game.play()
+    monkeypatch.setattr(game.claude, "generate", generate)
+    game.client.post(game.base + "/suggest-now").raise_for_status()
+    try:
+        game.client.portal.call(game.ai.tick)
+        assert busy.wait(2)
+        game.client.post(game.base + "/suggested-set/another").raise_for_status()
+        game.now[0] += 20
+        game.client.portal.call(game.ai.tick)
+        assert standing.wait(2)
+    finally:
+        finish.set()
+    game.advance(0)
 
 
 def test_model_selection_steer_transcript_and_manual_trigger(game):
@@ -120,15 +249,15 @@ def test_model_selection_steer_transcript_and_manual_trigger(game):
         game.base + "/steer", json={"text": "A silver glimfin arrives"}
     ).raise_for_status()
     game.advance(0)
-    assert game.claude.calls == []
-    [(prompt, model)] = game.codex.calls
+    assert batch_calls(game.claude) == []
+    [(prompt, model)] = batch_calls(game.codex)
     assert model == "gpt-6.2-astra"
     for expected in [text, "Yomble orchard", "A silver glimfin arrives"]:
         assert expected in prompt
     game.put(text_models={"suggest": {"provider": "claude", "model": "opus"}})
     game.client.post(game.base + "/suggest-now").raise_for_status()
     game.advance(0)
-    assert [m for _, m in game.claude.calls] == ["opus"]
+    assert [m for _, m in batch_calls(game.claude)] == ["opus"]
 
 
 @pytest.mark.parametrize("route", ["approve", "show"])
@@ -382,7 +511,7 @@ def test_count_limits_visible_batch_and_storage(game):
     game.offer(card(title="Gim"), card(title="Tiv"))
     game.advance(15)
     assert [c["title"] for c in game.visible()] == ["Gim"]
-    assert "up to 1 objects" in game.claude.calls[0][0]
+    assert "up to 1 objects" in batch_calls(game.claude)[0][0]
 
 
 def test_invalid_outer_shape_and_cast_length():

@@ -99,6 +99,48 @@ describe("optionsFromForm", () => {
   });
 });
 
+describe("The suggested question", () => {
+  it("holds the visible choices through a refresh and confirms replacement for the selected seat", async () => {
+    const current = makeView({}, [player("p1", "Child A"), player("p2", "Child B")]);
+    current.state.status = "playing";
+    current.state.action_set = { id: "act-8", prompt: "Cross?", choices: ["Swim", "Fly"], for_seat: null, picks: { p1: 0 } };
+    current.suggested_set = { prompt: "Find Vemrel?", choices: ["Look up", "Look down"] };
+    const show = "/api/sessions/session-001/action-sets";
+    const another = "/api/sessions/session-001/suggested-set/another";
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, current),
+      ["POST " + show]: () => json(201, { id: "act-9", version: 9 }),
+      ["POST " + another]: () => json(200, { version: 8 }),
+    }));
+    render(<ParentApp />);
+    const user = userEvent.setup();
+    const box = within(await screen.findByRole("region", { name: "Suggested question" }));
+    await user.selectOptions(screen.getByTestId("action-for-seat"), "p2");
+    await user.click(box.getByRole("button", { name: "Another" }));
+    expect(bodies(calls, "POST", another)).toEqual([{}]);
+    expect(box.getByText("Find Vemrel?")).toBeTruthy();
+    current.suggested_set = { prompt: "Find Tivra?", choices: ["Hop", "Run"] };
+    act(() => {
+      sockets[0].triggerOpen();
+      sockets[0].triggerMessage({ type: "ready" });
+      sockets[0].triggerMessage({ topic: "suggestions", ts: "now", payload: { visible: [] }, schema_version: 1 });
+    });
+    await box.findByText("Newer suggestion ready");
+    expect(box.queryByText("Find Tivra?")).toBeNull();
+    await user.click(box.getByRole("button", { name: "Show buttons" }));
+    expect(bodies(calls, "POST", show)).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Replace anyway" }));
+    expect(bodies(calls, "POST", show)).toEqual([{
+      prompt: "Find Vemrel?", choices: ["Look up", "Look down"], for_seat: "p2",
+      seen_action_set_id: "act-8", seen_picks: 1,
+    }]);
+    await user.click(box.getByRole("button", { name: "Change first" }));
+    expect((screen.getByTestId("action-prompt-input") as HTMLInputElement).value).toBe("Find Tivra?");
+    expect((screen.getByTestId("action-choice-1") as HTMLInputElement).value).toBe("Run");
+    expect(bodies(calls, "POST", show)).toHaveLength(1);
+  });
+});
+
 describe("Setup page", () => {
   it("numbers the next session until the parent types a name", async () => {
     fakeServer(signedInRoutes({

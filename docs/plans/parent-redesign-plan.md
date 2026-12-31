@@ -327,8 +327,10 @@ non-zero when a watched element moved.
 - **Depends on:** 28
 
 ### Step 30: A suggested set is ready when asking
+- **Amendment:** The smoke cycle measures one idea batch, one standing set, one picture and one summary. It checks the standing set reaches the child only after the parent shows it.
 - **Problem:** When the parent goes to ask the children there is no suggested set of choices in that place (PR8).
 - **Type:** code
+- **Status:** DONE (2026-12-31)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `src/dnd/ai/suggester.py`, `src/dnd/ai/prompts.py`, `src/dnd/api/play.py`, `src/dnd/game/views.py`, `src/dnd/api/sessions.py`, `frontend/src/shared/types.ts`, `frontend/src/parent/play/AskBox.tsx`, `tests/test_suggester.py`, `tests/test_play.py`, `frontend/src/parent/components/suggestions.test.tsx`, `docs/parent-redesign/harness/serve_demo.py`

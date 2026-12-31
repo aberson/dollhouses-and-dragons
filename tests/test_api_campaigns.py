@@ -199,6 +199,7 @@ def test_current_session_404_then_parent_view(
     assert view["state"]["status"] == "lobby"
     assert view["state"]["version"] == 0
     assert view["suggestions"] == []
+    assert view["suggested_set"] is None
     assert view["story_so_far"] == ""
     assert view["saved_characters"] == []
     assert set(view) == {
@@ -214,6 +215,7 @@ def test_current_session_404_then_parent_view(
         "undo_action_set_id",
         "child_views",
         "devices",
+        "suggested_set",
     }
     assert view["paired_seats"] == []
     assert view["open_avatar_seats"] == []

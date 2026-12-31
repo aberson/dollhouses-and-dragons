@@ -105,6 +105,7 @@ def test_smoke_reports_the_real_cycle_result_using_only_fakes(tmp_path, monkeypa
     assert not (tmp_path / "smoke-real.txt").exists()
     assert not data.exists()
     assert "suggestion: fake-text haiku," in report and "picture: fake," in report
+    assert report.count("standing set: fake-text haiku,") == 1
     if failure:
         assert status == 1 and "FAIL:" in report
         assert ("Picture failed" if failure == "picture" else "Summary provider failed") in report

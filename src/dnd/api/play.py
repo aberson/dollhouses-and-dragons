@@ -409,6 +409,17 @@ async def post_suggest_now(
     return {"version": (await engine.load(*key)).state.version}
 
 
+@router.post("/{sid}/suggested-set/another")
+async def another_set(session_id: SessionId, engine: EngineDep, request: Request) -> dict[str, int]:
+    key = await asyncio.to_thread(open_session_key, engine, session_id)
+    state = (await engine.load(*key)).state
+    require_playing(state)
+    suggester = request.app.state.suggester
+    suggester.standing.another = key
+    suggester.wake.set()
+    return {"version": state.version}
+
+
 @router.post("/{sid}/suggestions/{card_id}/dismiss")
 async def dismiss_suggestion(
     session_id: SessionId, card_id: str, engine: EngineDep, request: Request

@@ -1,4 +1,4 @@
-"""Exercise a fresh local app with one suggestion, picture and summary provider call."""
+"""Exercise a fresh local app with one idea batch, standing action set, picture and summary call."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from dnd.ai.claude_cli import ClaudeTextProvider
 from dnd.ai.codex_cli import CodexImageProvider
+from dnd.ai.prompts import STANDING_SCHEMA
 from dnd.ai.providers import FakeImageProvider, FakeTextProvider, TextProvider
 from dnd.app import create_app
 from dnd.config import MAX_STORY_CHARS, Settings
@@ -32,15 +33,22 @@ class MeasuredText:
         self.name = name
         self.timings = timings
         self.calls: set[str] = set()
+        self.lock = threading.Lock()
         self.summary = ""
         self.failed = threading.Event()
 
+    def claim(self, task: str) -> None:
+        with self.lock:
+            if task in self.calls:
+                self.failed.set()
+                raise RuntimeError(f"Unexpected second {task} call")
+            self.calls.add(task)
+
     def generate(self, prompt, model, cancel, schema=None):
         task = "suggestion" if schema is not None else "summary"
-        if task in self.calls:
-            self.failed.set()
-            raise RuntimeError(f"Unexpected second {task} call")
-        self.calls.add(task)
+        if schema == STANDING_SCHEMA:
+            task = "standing set"
+        self.claim(task)
         started = time.monotonic()
         try:
             result = self.provider.generate(prompt, model, cancel, schema)
@@ -64,8 +72,15 @@ def require(condition: bool, message: str) -> None:
 
 def cycle(root: Path, fake: bool, timings: list[str]) -> None:
     settings = Settings(data_dir=root)
+
+    class SmokeFake(FakeTextProvider):
+        def generate(self, prompt, model, cancel, schema=None):
+            if schema == STANDING_SCHEMA:
+                return '{"prompt":"Visit Rivlen?","choices":["Explore","Wait"]}'
+            return super().generate(prompt, model, cancel, schema)
+
     story = (
-        FakeTextProvider(
+        SmokeFake(
             reply='{"suggestions":[{"kind":"scene","title":"Yimbrel","detail":"A bell hums."}]}'
         )
         if fake
@@ -73,8 +88,19 @@ def cycle(root: Path, fake: bool, timings: list[str]) -> None:
     )
     text = MeasuredText(story, "fake-text" if fake else "claude", timings)
     image = FakeImageProvider() if fake else CodexImageProvider()
+
+    class SinglePicture:
+        name = image.name
+
+        def generate(self, prompt, job_dir, cancel):
+            text.claim("picture")
+            return image.generate(prompt, job_dir, cancel)
+
     app = create_app(
-        settings, bind_host="127.0.0.1", image_provider=image, text_providers={"claude": text}
+        settings,
+        bind_host="127.0.0.1",
+        image_provider=SinglePicture(),
+        text_providers={"claude": text},
     )
     with TestClient(app, base_url="http://127.0.0.1:8420", client=("127.0.0.1", 50001)) as client:
 
@@ -106,15 +132,27 @@ def cycle(root: Path, fake: bool, timings: list[str]) -> None:
         call("POST", base + "/suggest-now")
         deadline = time.monotonic() + 75
         while time.monotonic() < deadline:
-            cards = call("GET", "/sessions/current")["suggestions"]
-            if cards:
+            current = call("GET", "/sessions/current")
+            cards, standing = current["suggestions"], current["suggested_set"]
+            if cards and standing:
                 break
             require(not text.failed.is_set(), "Suggestion provider failed")
             time.sleep(0.25)
         else:
             raise RuntimeError("Timed out waiting for a valid released suggestion")
-        call("POST", base + f"/suggestions/{cards[0]['id']}/approve")
+        child_view = call("GET", "/child/view", child=True)
+        require(
+            "suggested_set" not in child_view and child_view["action_set"] is None,
+            "Standing set visible before approval",
+        )
         call("PUT", "/settings", {"suggestions_paused": True})
+        call("POST", base + "/action-sets", standing)
+        shown = call("GET", "/child/view", child=True)["action_set"]
+        require(
+            shown["prompt"] == standing["prompt"] and shown["choices"] == standing["choices"],
+            "Approved standing set missing",
+        )
+        call("POST", base + f"/suggestions/{cards[0]['id']}/approve")
         call("PUT", "/settings", {"pictures_paused": False})
         started = time.monotonic()
         response = client.post("/api" + base + "/images/request")
