@@ -25,12 +25,12 @@ export function Ended({ api, campaignId, name, onContinue }: EndedProps): JSX.El
   }, [api, campaignId]);
 
   return (
-    <section style={{ maxWidth: 640, margin: "2rem auto", padding: 16 }}>
+    <section className="ended-card play-card">
       <h1>Session ended</h1>
       <p>{name}</p>
       {story && <><h2>Story so far</h2><p style={{ whiteSpace: "pre-wrap" }}>{story}</p></>}
       {error && <p role="alert">Could not load the saved story.</p>}
-      <button type="button" onClick={onContinue}>Set up the next session</button>
+      <button className="primary" type="button" onClick={onContinue}>Set up the next session</button>
     </section>
   );
 }

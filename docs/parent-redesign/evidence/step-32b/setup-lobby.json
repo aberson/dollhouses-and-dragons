@@ -1,0 +1,355 @@
+{
+  "passed": true,
+  "pages": {
+    "pin-setup": {
+      "viewport": [
+        1366,
+        800
+      ],
+      "page_height": 904,
+      "horizontal_overflow": false,
+      "headings": [
+        "Set parent PIN"
+      ],
+      "buttons": [
+        "Save PIN"
+      ],
+      "main_button": null,
+      "main_button_inside_window": null,
+      "obsolete_text": []
+    },
+    "sign-in": {
+      "viewport": [
+        1366,
+        800
+      ],
+      "page_height": 904,
+      "horizontal_overflow": false,
+      "headings": [
+        "Enter parent PIN"
+      ],
+      "buttons": [
+        "Sign in"
+      ],
+      "main_button": null,
+      "main_button_inside_window": null,
+      "obsolete_text": []
+    },
+    "campaign-empty": {
+      "viewport": [
+        1366,
+        800
+      ],
+      "page_height": 800,
+      "horizontal_overflow": false,
+      "headings": [
+        "New session",
+        "CAMPAIGNS",
+        "NEW CAMPAIGN",
+        "SESSION"
+      ],
+      "buttons": [
+        "Settings",
+        "Sign out",
+        "Create campaign",
+        "Create session"
+      ],
+      "main_button": "Create session",
+      "main_button_inside_window": true,
+      "obsolete_text": []
+    },
+    "campaign-selected": {
+      "viewport": [
+        1366,
+        800
+      ],
+      "page_height": 800,
+      "horizontal_overflow": false,
+      "headings": [
+        "New session",
+        "CAMPAIGNS",
+        "NEW CAMPAIGN",
+        "SESSION IN VELLORA"
+      ],
+      "buttons": [
+        "Settings",
+        "Sign out",
+        "Create campaign",
+        "Create session"
+      ],
+      "main_button": "Create session",
+      "main_button_inside_window": true,
+      "obsolete_text": []
+    },
+    "more-options": {
+      "viewport": [
+        1366,
+        800
+      ],
+      "page_height": 834,
+      "horizontal_overflow": false,
+      "headings": [
+        "New session",
+        "CAMPAIGNS",
+        "NEW CAMPAIGN",
+        "SESSION IN VELLORA"
+      ],
+      "buttons": [
+        "Settings",
+        "Sign out",
+        "Create campaign",
+        "Create session"
+      ],
+      "main_button": "Create session",
+      "main_button_inside_window": true,
+      "obsolete_text": []
+    },
+    "lobby-empty": {
+      "viewport": [
+        1366,
+        800
+      ],
+      "page_height": 800,
+      "horizontal_overflow": false,
+      "headings": [
+        "LIVE TRANSCRIPT",
+        "Session 1 Vellora",
+        "PLAYERS AND SCREENS",
+        "ADD A PLAYER (2 LEFT)",
+        "PICTURES FOR TONIGHT",
+        "TELL THE HELPER"
+      ],
+      "buttons": [
+        "Pause microphone",
+        "Settings",
+        "Sign out",
+        "Add player",
+        "Generate pictures",
+        "Give me an idea",
+        "Start"
+      ],
+      "main_button": "Start",
+      "main_button_inside_window": true,
+      "obsolete_text": []
+    },
+    "settings": {
+      "viewport": [
+        1366,
+        800
+      ],
+      "page_height": 800,
+      "horizontal_overflow": false,
+      "headings": [
+        "Settings",
+        "LIVE TRANSCRIPT",
+        "Session 1 Vellora",
+        "PLAYERS AND SCREENS",
+        "ADD A PLAYER (2 LEFT)",
+        "PICTURES FOR TONIGHT",
+        "TELL THE HELPER"
+      ],
+      "buttons": [
+        "Pause microphone",
+        "Settings",
+        "Sign out",
+        "Save settings",
+        "Close settings",
+        "Add player",
+        "Generate pictures",
+        "Give me an idea",
+        "Start"
+      ],
+      "main_button": "Start",
+      "main_button_inside_window": true,
+      "obsolete_text": []
+    },
+    "lobby-ready": {
+      "viewport": [
+        1366,
+        800
+      ],
+      "page_height": 973,
+      "horizontal_overflow": false,
+      "headings": [
+        "LIVE TRANSCRIPT",
+        "Session 1 Vellora",
+        "PLAYERS AND SCREENS",
+        "Child A",
+        "Pip the Brave Mouse",
+        "Child B",
+        "PICTURES FOR TONIGHT",
+        "TELL THE HELPER"
+      ],
+      "buttons": [
+        "Pause microphone",
+        "Settings",
+        "Sign out",
+        "Show code",
+        "Approve Pip the Brave Mouse",
+        "Set",
+        "",
+        "Make avatar",
+        "New code",
+        "Set",
+        "Generate pictures",
+        "Give me an idea",
+        "Start"
+      ],
+      "main_button": "Start",
+      "main_button_inside_window": true,
+      "obsolete_text": []
+    },
+    "lobby-tablet": {
+      "viewport": [
+        820,
+        1180
+      ],
+      "page_height": 1613,
+      "horizontal_overflow": false,
+      "headings": [
+        "LIVE TRANSCRIPT",
+        "Session 1 Vellora",
+        "PLAYERS AND SCREENS",
+        "Child A",
+        "Pip the Brave Mouse",
+        "Child B",
+        "PICTURES FOR TONIGHT",
+        "TELL THE HELPER"
+      ],
+      "buttons": [
+        "Pause microphone",
+        "Settings",
+        "Sign out",
+        "Show code",
+        "Approve Pip the Brave Mouse",
+        "Set",
+        "",
+        "Make avatar",
+        "New code",
+        "Set",
+        "Generate pictures",
+        "Give me an idea",
+        "Start"
+      ],
+      "main_button": "Start",
+      "main_button_inside_window": true,
+      "obsolete_text": []
+    },
+    "play": {
+      "viewport": [
+        1366,
+        800
+      ],
+      "page_height": 1024,
+      "horizontal_overflow": false,
+      "headings": [
+        "ON THE CHILDREN'S SCREENS",
+        "SCENE",
+        "BUTTONS UP",
+        "TURN",
+        "ASK THE CHILDREN",
+        "WAITING FOR YOU \u00b7 0"
+      ],
+      "buttons": [
+        "Microphone not working",
+        "Vimrel",
+        "CB\nChild B",
+        "Settings",
+        "End session",
+        "+ New picture",
+        "Start turns",
+        "Yes / No",
+        "Everyone",
+        "Vimrel",
+        "Child B",
+        "Show buttons",
+        "Set",
+        "Set",
+        "+ Add",
+        "Off",
+        "Calm",
+        "Normal",
+        "Busy",
+        "When I ask",
+        "Every 5 min",
+        "Give me an idea"
+      ],
+      "main_button": null,
+      "main_button_inside_window": null,
+      "obsolete_text": []
+    },
+    "session-ended": {
+      "viewport": [
+        1366,
+        800
+      ],
+      "page_height": 800,
+      "horizontal_overflow": false,
+      "headings": [
+        "Session ended"
+      ],
+      "buttons": [
+        "Settings",
+        "Sign out",
+        "Set up the next session"
+      ],
+      "main_button": null,
+      "main_button_inside_window": null,
+      "obsolete_text": []
+    }
+  },
+  "start": {
+    "empty": {
+      "x": 1143,
+      "y": 742.71875,
+      "width": 100,
+      "height": 39.5625
+    },
+    "player-1": {
+      "x": 1143,
+      "y": 742.71875,
+      "width": 100,
+      "height": 39.5625
+    },
+    "player-2": {
+      "x": 1143,
+      "y": 742.71875,
+      "width": 100,
+      "height": 39.5625
+    },
+    "name-idea": {
+      "x": 1143,
+      "y": 742.71875,
+      "width": 100,
+      "height": 39.5625
+    },
+    "avatar-preview": {
+      "x": 1143,
+      "y": 742.71875,
+      "width": 100,
+      "height": 39.5625
+    },
+    "avatar-approved": {
+      "x": 1143,
+      "y": 742.71875,
+      "width": 100,
+      "height": 39.5625
+    },
+    "code-p1": {
+      "x": 1143,
+      "y": 742.71875,
+      "width": 100,
+      "height": 39.5625
+    },
+    "code-p2": {
+      "x": 1143,
+      "y": 742.71875,
+      "width": 100,
+      "height": 39.5625
+    }
+  },
+  "avatar_heights": [
+    515.609375,
+    515.609375
+  ]
+}

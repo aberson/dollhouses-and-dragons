@@ -6,7 +6,7 @@ const numberFields = {
   suggest_interval_s: "Seconds between suggestion batches",
   drip_interval_s: "Seconds between suggestion cards",
   suggestions_per_call: "Suggestions per batch",
-  picture_interval_s: "Seconds between pictures",
+  picture_interval_s: "Seconds between timer pictures",
 } as const;
 const pauseFields = {
   suggestions_paused: "Pause suggestions",
@@ -64,7 +64,7 @@ export function SettingsPanel({
   }
 
   return (
-    <form onSubmit={(event) => void save(event)} onChange={() => setFeedback("")}>
+    <form className="settings-form" onSubmit={(event) => void save(event)} onChange={() => setFeedback("")}>
       <fieldset disabled={busy}>
         <legend>Pacing</legend>
         {(Object.keys(numberFields) as NumberField[]).map((key) => {
@@ -89,8 +89,8 @@ export function SettingsPanel({
               {pauseFields[key]}
             </label>
             {key === "suggestions_paused" && (
-              <p>Pausing drops unreleased cards. Cards already shown keep their countdown.
-                After resuming, say something new, send a steering note, or press Suggest now.</p>
+              <p>Pausing drops unreleased cards. Cards already shown still expire.
+                After resuming, say something new, use Tell the helper, or press Give me an idea.</p>
             )}
           </div>
         ))}

@@ -83,7 +83,7 @@ it("uses the supplied limits and model catalog, saves changes, and displays the 
     text_models: { suggest: { provider: "codex", model: "test-small" } },
   }]);
   expect([batch.value, drip.value]).toEqual(["70", "12"]);
-  expect(screen.getByText(/After resuming.*Suggest now/)).toBeTruthy();
+  expect(screen.getByText(/After resuming.*Give me an idea/)).toBeTruthy();
 });
 
 it("retains edits on a failed save and protects the session-only picture interval in setup", async () => {
@@ -95,7 +95,7 @@ it("retains edits on a failed save and protects the session-only picture interva
   const user = userEvent.setup();
   render(<TopBar api={new ApiClient()} sessionOpen={false} />);
   await user.click(screen.getByRole("button", { name: "Settings" }));
-  const picture = await screen.findByRole<HTMLInputElement>("slider", { name: "Seconds between pictures" });
+  const picture = await screen.findByRole<HTMLInputElement>("slider", { name: "Seconds between timer pictures" });
   expect(picture.disabled).toBe(true);
   expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Pause pictures" }).disabled).toBe(true);
   await user.click(screen.getByLabelText("Pause pictures"));

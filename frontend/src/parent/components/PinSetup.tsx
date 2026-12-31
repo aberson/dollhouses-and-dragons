@@ -63,7 +63,7 @@ export function PinSetup(props: PinSetupProps): JSX.Element {
   }, [api, confirm, onPinAlreadySet, onSuccess, pin]);
 
   return (
-    <section data-testid="pin-setup" style={{ maxWidth: 360, margin: "32px auto", padding: 16 }}>
+    <section data-testid="pin-setup" className="pin-card play-card">
       <h1 style={{ fontSize: 20 }}>Set parent PIN</h1>
       <p style={{ fontSize: 13, color: "#444" }}>
         Choose a {PIN_MIN}-{PIN_MAX} digit PIN. You will need it every time you open the parent
@@ -128,7 +128,7 @@ export function PinSetup(props: PinSetupProps): JSX.Element {
             {formError}
           </div>
         )}
-        <button type="submit" data-testid="pin-setup-submit" disabled={submitting}>
+        <button className="primary" type="submit" data-testid="pin-setup-submit" disabled={submitting}>
           {submitting ? "Saving..." : "Save PIN"}
         </button>
       </form>

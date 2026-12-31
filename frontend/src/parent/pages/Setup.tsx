@@ -80,9 +80,6 @@ export interface SetupProps {
   onSessionCreated: () => void;
 }
 
-const field = { display: "block", marginBottom: 12 } as const;
-const label = { display: "block", fontWeight: 600 } as const;
-const errorStyle = { color: "#c0392b", marginBottom: 8 } as const;
 
 export function Setup(props: SetupProps): JSX.Element {
   const { api, onSessionCreated } = props;
@@ -149,181 +146,193 @@ export function Setup(props: SetupProps): JSX.Element {
     }
   }
 
-
   return (
-    <section data-testid="setup-page" style={{ maxWidth: 560, margin: "24px auto", padding: 16 }}>
+    <section data-testid="setup-page" className="parent-page">
       <h1 style={{ fontSize: 24 }}>New session</h1>
       {error !== null && (
-        <p role="alert" data-testid="setup-error" style={errorStyle}>
+        <p role="alert" data-testid="setup-error">
           {error}
         </p>
       )}
 
-      <h2 style={{ fontSize: 18 }}>1. Campaign</h2>
-      {campaigns === null ? (
-        <p>Loading campaigns...</p>
-      ) : (
-        <ul data-testid="campaign-list" style={{ listStyle: "none", padding: 0 }}>
-          {campaigns.map((c) => (
-            <li key={c.id} style={{ marginBottom: 6 }}>
-              <label>
-                <input
-                  type="radio"
-                  name="campaign"
-                  value={c.id}
-                  checked={campaignId === c.id}
-                  onChange={() => setCampaignId(c.id)}
-                />{" "}
-                {c.name} ({c.sessions} {c.sessions === 1 ? "session" : "sessions"})
-              </label>
-            </li>
-          ))}
-        </ul>
-      )}
-      <form onSubmit={(e) => void createCampaign(e)} style={{ marginBottom: 24 }}>
-        <label htmlFor="new-campaign" style={label}>
-          New campaign name
-        </label>
-        <input
-          id="new-campaign"
-          data-testid="new-campaign-input"
-          value={newCampaign}
-          maxLength={NAME_MAX}
-          onChange={(e) => setNewCampaign(e.target.value)}
-        />{" "}
-        <button type="submit" disabled={busy || newCampaign.trim() === ""}>
-          Create campaign
-        </button>
-      </form>
-
-      <h2 style={{ fontSize: 18 }}>2. Session{chosen !== null && ` in ${chosen.name}`}</h2>
-      <form data-testid="session-form" onSubmit={(e) => void createSession(e)}>
-        <label style={field}>
-          <span style={label}>Session name</span>
-          <input
-            data-testid="session-name-input"
-            value={name}
-            maxLength={NAME_MAX}
-            onChange={(e) => update("name", e.target.value)}
-          />
-        </label>
-        <label style={field}>
-          <input
-            type="checkbox"
-            data-testid="whisper-input"
-            checked={form.whisper}
-            onChange={(e) => update("whisper", e.target.checked)}
-          />{" "}
-          Listen to the room with whisper
-        </label>
-        <label style={field}>
-          <span style={label}>Number of players</span>
-          <input
-            type="number"
-            data-testid="players-input"
-            min={MIN_PLAYERS}
-            max={MAX_PLAYERS}
-            value={form.players}
-            onChange={(e) => update("players", Number(e.target.value))}
-          />
-        </label>
-        <fieldset style={{ ...field, border: "none", padding: 0 }}>
-          <legend style={label}>Screens</legend>
-          <label>
+      <div className="setup-columns">
+        <div className="card-stack">
+          <section className="play-card">
+            <h2>Campaigns</h2>
+            {campaigns === null ? (
+              <p>Loading campaigns...</p>
+            ) : (
+              <ul data-testid="campaign-list" className="campaign-list">
+                {campaigns.map((c) => (
+                  <li key={c.id}>
+                    <label>
+                      <input
+                        type="radio"
+                        name="campaign"
+                        value={c.id}
+                        checked={campaignId === c.id}
+                        onChange={() => setCampaignId(c.id)}
+                      />{" "}
+                      <strong>{c.name}</strong> <small>{c.sessions} {c.sessions === 1 ? "session" : "sessions"}</small>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {campaigns?.length === 0 && <p>Create your first campaign below.</p>}
+          </section>
+          <form className="play-card card-stack" onSubmit={(e) => void createCampaign(e)}><h2>New campaign</h2>
+            <label htmlFor="new-campaign">
+              New campaign name
+            </label>
             <input
-              type="radio"
-              name="view-mode"
-              data-testid="view-mode-per-child"
-              checked={form.viewMode === "per-child"}
-              onChange={() => update("viewMode", "per-child")}
+              id="new-campaign"
+              data-testid="new-campaign-input"
+              value={newCampaign}
+              maxLength={NAME_MAX}
+              onChange={(e) => setNewCampaign(e.target.value)}
             />{" "}
-            One device per child
-          </label>{" "}
+            <button type="submit" disabled={busy || newCampaign.trim() === ""}>
+              Create campaign
+            </button>
+          </form>
+
+        </div>
+        <form className="play-card card-stack" data-testid="session-form" onSubmit={(e) => void createSession(e)}>
+          <h2>Session{chosen && ` in ${chosen.name}`}</h2>
           <label>
+            <span>Session name</span>
             <input
-              type="radio"
-              name="view-mode"
-              data-testid="view-mode-party"
-              checked={form.viewMode === "party"}
-              onChange={() => update("viewMode", "party")}
-            />{" "}
-            One shared screen
+              data-testid="session-name-input"
+              value={name}
+              maxLength={NAME_MAX}
+              onChange={(e) => update("name", e.target.value)}
+            />
           </label>
-        </fieldset>
-        <label style={field}>
-          <span style={label}>Seconds between pictures</span>
-          <input
-            type="number"
-            data-testid="picture-interval-input"
-            min={1}
-            value={form.pictureIntervalS}
-            onChange={(e) => update("pictureIntervalS", Number(e.target.value))}
-          />
-        </label>
+          <label>
+            <span>Number of players</span>
+            <input
+              type="number"
+              data-testid="players-input"
+              min={MIN_PLAYERS}
+              max={MAX_PLAYERS}
+              value={form.players}
+              onChange={(e) => update("players", Number(e.target.value))}
+            />
+          </label>
+          <fieldset className="screens">
+            <legend>Screens</legend><div className="seg">
+            <label>
+              <input
+                type="radio"
+                name="view-mode"
+                data-testid="view-mode-per-child"
+                checked={form.viewMode === "per-child"}
+                onChange={() => update("viewMode", "per-child")}
+              />{" "}
+              One per child
+            </label>{" "}
+            <label>
+              <input
+                type="radio"
+                name="view-mode"
+                data-testid="view-mode-party"
+                checked={form.viewMode === "party"}
+                onChange={() => update("viewMode", "party")}
+              />{" "}
+              One shared screen
+            </label></div>
+          </fieldset>
+          <fieldset className="adventure-fields">
+            <legend>Adventure (optional)</legend>
+            <label>
+              <span>Setting</span>
+              <input
+                placeholder="A floating castle"
+                data-testid="seed-setting-input"
+                value={form.setting}
+                maxLength={SEED_MAX}
+                onChange={(e) => update("setting", e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Terrain</span>
+              <input
+                placeholder="Mossy paths"
+                data-testid="seed-terrain-input"
+                value={form.terrain}
+                maxLength={SEED_MAX}
+                onChange={(e) => update("terrain", e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Who lives there</span>
+              <input
+                placeholder="The Velliri"
+                data-testid="seed-inhabitants-input"
+                value={form.inhabitants}
+                maxLength={SEED_MAX}
+                onChange={(e) => update("inhabitants", e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Difficulty</span>
+              <select
+                data-testid="seed-difficulty-input"
+                value={form.difficulty}
+                onChange={(e) => update("difficulty", e.target.value as Difficulty | "")}
+              >
+                <option value="">(any)</option>
+                <option value="gentle">Gentle</option>
+                <option value="medium">Medium</option>
+                <option value="tricky">Tricky</option>
+              </select>
+            </label>
+            <label>
+              <span>Main creature</span>
+              <input
+                placeholder="A glimble"
+                data-testid="seed-creature-input"
+                value={form.creature}
+                maxLength={SEED_MAX}
+                onChange={(e) => update("creature", e.target.value)}
+              />
+            </label>
+          </fieldset>
 
-        <fieldset style={{ ...field, borderColor: "#ccc" }}>
-          <legend>Adventure seed (optional)</legend>
-          <label style={field}>
-            <span style={label}>Setting (castle, mountain...)</span>
-            <input
-              data-testid="seed-setting-input"
-              value={form.setting}
-              maxLength={SEED_MAX}
-              onChange={(e) => update("setting", e.target.value)}
-            />
-          </label>
-          <label style={field}>
-            <span style={label}>Terrain</span>
-            <input
-              data-testid="seed-terrain-input"
-              value={form.terrain}
-              maxLength={SEED_MAX}
-              onChange={(e) => update("terrain", e.target.value)}
-            />
-          </label>
-          <label style={field}>
-            <span style={label}>Who lives there</span>
-            <input
-              data-testid="seed-inhabitants-input"
-              value={form.inhabitants}
-              maxLength={SEED_MAX}
-              onChange={(e) => update("inhabitants", e.target.value)}
-            />
-          </label>
-          <label style={field}>
-            <span style={label}>Difficulty</span>
-            <select
-              data-testid="seed-difficulty-input"
-              value={form.difficulty}
-              onChange={(e) => update("difficulty", e.target.value as Difficulty | "")}
-            >
-              <option value="">(any)</option>
-              <option value="gentle">Gentle</option>
-              <option value="medium">Medium</option>
-              <option value="tricky">Tricky</option>
-            </select>
-          </label>
-          <label style={field}>
-            <span style={label}>Main creature</span>
-            <input
-              data-testid="seed-creature-input"
-              value={form.creature}
-              maxLength={SEED_MAX}
-              onChange={(e) => update("creature", e.target.value)}
-            />
-          </label>
-        </fieldset>
-
-        <button
-          type="submit"
-          data-testid="create-session"
-          disabled={busy || campaignId === null}
-          style={{ fontSize: 18, padding: "8px 16px" }}
-        >
-          Create session
-        </button>
-        {campaignId === null && <span> Pick or create a campaign first.</span>}
-      </form>
+          <details>
+            <summary>More options</summary>
+            <label>
+              <input
+                type="checkbox"
+                data-testid="whisper-input"
+                checked={form.whisper}
+                onChange={(e) => update("whisper", e.target.checked)}
+              />{" "}
+              Listen to the room (microphone)
+            </label>
+            <label>
+              <span>Seconds between timer pictures</span>
+              <input
+                type="number"
+                data-testid="picture-interval-input"
+                min={1}
+                value={form.pictureIntervalS}
+                onChange={(e) => update("pictureIntervalS", Number(e.target.value))}
+              />
+            </label>
+          </details>
+          <button
+            type="submit"
+            data-testid="create-session"
+            disabled={busy || campaignId === null}
+            className="primary"
+          >
+            Create session
+          </button>
+          {campaignId === null && <span> Pick or create a campaign first.</span>}
+        </form>
+      </div>
     </section>
   );
 }

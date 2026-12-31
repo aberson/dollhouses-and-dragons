@@ -47,12 +47,8 @@ export function AvatarApproval({ api, campaignId, sessionId, player, pending, av
   }
 
   return (
-    <fieldset disabled={busy}>
+    <fieldset className="avatar-tools" disabled={busy}>
       <legend>Avatar for {player.name}</legend>
-      {player.avatar_image_id && (
-        <Picture api={api} path={sessionImagePath(campaignId, sessionId, player.avatar_image_id)}
-          alt="Approved avatar" testId={`approved-${player.seat}`} />
-      )}
       {pending.length === 0 && (
         <label>Reference picture (optional, up to 15 MB)
           <input ref={referenceInput} type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarOpen} />
@@ -60,7 +56,7 @@ export function AvatarApproval({ api, campaignId, sessionId, player, pending, av
       )}
       {pending.length === 0 && <button type="button" disabled={avatarOpen} onClick={() => void decide("make")}>Make avatar</button>}
       {pending.map(({ image_id }) => (
-        <div key={image_id}>
+        <div className="avatar-review" key={image_id}>
           <Picture api={api} path={sessionImagePath(campaignId, sessionId, image_id)}
             alt="Avatar waiting for approval" testId={`pending-${image_id}`} />
           <button type="button" onClick={() => void decide("approve", image_id)}>Approve avatar</button>

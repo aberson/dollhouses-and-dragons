@@ -372,6 +372,13 @@ non-zero when a watched element moved.
 
 ### Phase 2b: after the play test
 
+### Step 32b: Give sign-in, setup and lobby the Play screen look
+
+- **Type:** code
+- **Status:** DONE (2026-12-31)
+- **Produces:** Shared parent styling from PIN setup through session end, selectable campaign cards, a compact session form, player cards with avatar review and pairing codes, a fixed Start bar and a Settings overlay.
+- **Evidence:** Run `check_setup_lobby.py` beside `check_layout.py`, each against a fresh demo server. The measurements and screenshot directory are under `docs/parent-redesign/evidence/step-32b/`.
+
 ### Step 33: Home screen
 - **Problem:** A returning parent cannot see what happened last time and must rebuild the session from an empty form (P2, P12).
 - **Type:** code

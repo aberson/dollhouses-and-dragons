@@ -14,7 +14,7 @@ const ideaLabels = {
   action_set: "Buttons idea",
   scene: "Scene idea",
   activity: "Activity idea",
-  character: "Character idea",
+  character: "Name idea",
 };
 
 interface ApprovalCardProps {

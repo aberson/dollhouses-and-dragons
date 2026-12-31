@@ -6,7 +6,10 @@
 import { useState } from "react";
 import type { FormEvent, JSX } from "react";
 
-import { ApiError } from "../../shared/api";
+import { initials } from "../../child/components/SeatHeader";
+import { Picture } from "./PendingPictures";
+import { PairingCodes } from "./PairingCodes";
+import { ApiError, sessionImagePath } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 import type { PendingImage, Player, SavedCharacter, Suggestion } from "../../shared/types";
 import { AvatarApproval } from "./AvatarApproval";
@@ -25,6 +28,7 @@ export interface PlayerCardProps {
   offered: SavedCharacter[];
   suggestions: Suggestion[];
   paired: boolean;
+  connected: boolean;
   // Per-child sessions show a pairing state per seat; a party session pairs one shared screen.
   showPairing: boolean;
   onChanged: () => void;
@@ -62,35 +66,21 @@ export function PlayerCard(props: PlayerCardProps): JSX.Element {
   return (
     <li
       data-testid={`player-card-${player.seat}`}
-      style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12, marginBottom: 12 }}
+      className="play-card player-card"
     >
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        <strong>
-          {player.seat}: {player.label}
-        </strong>
-        {showPairing && (
-          <span data-testid={`paired-${player.seat}`} style={{ color: paired ? "#1e7d32" : "#777" }}>
-            {paired ? "Device paired" : "No device yet"}
-          </span>
-        )}
+      <div className="player-identity">
+        <div className="avatar-disc">
+          {player.avatar_image_id ? <Picture api={api}
+            path={sessionImagePath(props.campaignId, sessionId, player.avatar_image_id)}
+            alt="Approved avatar" testId={`approved-${player.seat}`} /> : initials(player.name || player.label)}
+        </div>
+        <div><h3>{player.label}</h3>
+          <span data-testid={`character-${player.seat}`}>{player.name ? `Plays ${player.name}` : "No character yet"}</span>
+        </div>
       </div>
-      <div style={{ margin: "8px 0" }} data-testid={`character-${player.seat}`}>
-        {player.name !== null ? `Plays ${player.name}` : "No character yet"}
-      </div>
+      {showPairing && <PairingCodes api={api} seat={player.seat} paired={paired} connected={props.connected} />}
       <SuggestionStrip api={api} sessionId={sessionId} suggestions={props.suggestions}
         onChanged={onChanged} />
-      {player.name && (
-        <AvatarApproval
-          key={player.character_id}
-          api={api}
-          campaignId={props.campaignId}
-          sessionId={sessionId}
-          player={player}
-          avatarOpen={props.avatarOpen}
-          pending={props.pending}
-          onChanged={onChanged}
-        />
-      )}
       <form onSubmit={submit}>
         <label htmlFor={`character-input-${player.seat}`}>Character name</label>{" "}
         <input
@@ -127,6 +117,18 @@ export function PlayerCard(props: PlayerCardProps): JSX.Element {
             </button>
           ))}
         </div>
+      )}
+      {player.name && (
+        <AvatarApproval
+          key={player.character_id}
+          api={api}
+          campaignId={props.campaignId}
+          sessionId={sessionId}
+          player={player}
+          avatarOpen={props.avatarOpen}
+          pending={props.pending}
+          onChanged={onChanged}
+        />
       )}
       {error !== null && (
         <p role="alert" data-testid={`player-error-${player.seat}`} style={{ color: "#c0392b" }}>

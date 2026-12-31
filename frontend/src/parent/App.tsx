@@ -135,7 +135,8 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   useEffect(() => { setNotices([]); }, [sessionKey]);
   const banner = (
     <>
-      {page !== "play" && <TopBar key={sessionKey} api={api} sessionOpen={!!view}
+      {page !== "play" && <TopBar key={sessionKey} api={api} sessionOpen={!!view} signOut={props.signOut}
+        step={ended ? "Wrap up" : page === "lobby" ? "Get ready" : "Home"}
         transcriptSessionId={view?.session.options.whisper ? view.session.id : undefined}
         revision={reloads + transcriptRevision} />}
       {page !== "play" && <Notices notices={notices} onDismiss={dismissNotice} />}
@@ -163,18 +164,20 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   }
 
   if (ended && !view) {
-    return <Ended api={api} campaignId={ended.campaignId} name={ended.name}
-      onContinue={() => setEnded(null)} />;
+    return <>{banner}<Ended api={api} campaignId={ended.campaignId} name={ended.name}
+      onContinue={() => setEnded(null)} /></>;
   }
 
   switch (page) {
     case "loading":
-      return <p>Loading the session...</p>;
+      return <><section className="play-top"><strong>Dollhouses and Dragons</strong>
+        <div className="play-tools"><button onClick={props.signOut}>Sign out</button></div>
+      </section><p>Loading the session...</p></>;
     case "error":
       return (
-        <p role="alert" data-testid="session-error">
+        <>{banner}<p role="alert" data-testid="session-error">
           Could not load the session: {error}
-        </p>
+        </p></>
       );
     case "setup":
       return (
@@ -277,16 +280,7 @@ export default function ParentApp(props: ParentAppProps): JSX.Element {
       );
     case "signed-in":
       return (
-        <main data-page="parent">
-          <header style={{ display: "flex", justifyContent: "space-between", padding: 8 }}>
-            <strong>Dollhouses and Dragons</strong>
-            <span data-testid="signed-in">
-              Signed in.{" "}
-              <button type="button" onClick={signOut}>
-                Sign out
-              </button>
-            </span>
-          </header>
+        <main data-page="parent" data-testid="signed-in">
           <SessionPages signOut={signOut} api={api} makeWs={makeWs} onAuthRefused={authRefused} />
         </main>
       );

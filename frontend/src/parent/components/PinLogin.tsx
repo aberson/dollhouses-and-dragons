@@ -81,7 +81,7 @@ export function PinLogin(props: PinLoginProps): JSX.Element {
   }, [api, locked, onPinNotSet, onSuccess, pin]);
 
   return (
-    <section data-testid="pin-login" style={{ maxWidth: 360, margin: "32px auto", padding: 16 }}>
+    <section data-testid="pin-login" className="pin-card play-card">
       <h1 style={{ fontSize: 20 }}>Enter parent PIN</h1>
       <form
         onSubmit={(e) => {
@@ -124,7 +124,7 @@ export function PinLogin(props: PinLoginProps): JSX.Element {
             {formError}
           </div>
         )}
-        <button type="submit" data-testid="pin-login-submit" disabled={submitting || locked}>
+        <button className="primary" type="submit" data-testid="pin-login-submit" disabled={submitting || locked}>
           {submitting ? "Signing in..." : "Sign in"}
         </button>
       </form>

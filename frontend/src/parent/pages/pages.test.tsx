@@ -178,8 +178,8 @@ describe("Setup page", () => {
     }));
     const user = userEvent.setup();
     render(<ParentApp />);
-    const earlier = await screen.findByRole("radio", { name: "Zulven (2 sessions)" });
-    const fresh = screen.getByRole("radio", { name: "Mavora (0 sessions)" });
+    const earlier = await screen.findByRole("radio", { name: "Zulven 2 sessions" });
+    const fresh = screen.getByRole("radio", { name: "Mavora 0 sessions" });
     const input = screen.getByTestId("session-name-input") as HTMLInputElement;
     await user.click(earlier);
     expect(input.value).toBe("Session 3");
@@ -211,7 +211,8 @@ describe("Setup page", () => {
     render(<ParentApp />);
     await user.type(await screen.findByTestId("new-campaign-input"), "Adventure 1");
     await user.click(screen.getByRole("button", { name: "Create campaign" }));
-    await screen.findByText(/Adventure 1 \(0 sessions\)/);
+    await screen.findByRole("radio", { name: "Adventure 1 0 sessions" });
+    await user.click(screen.getByText("More options"));
 
     await user.click(screen.getByTestId("whisper-input")); // off
     const players = screen.getByTestId("players-input");
@@ -341,10 +342,10 @@ describe("Lobby page", () => {
     expect((await screen.findByTestId("code-p1")).textContent).toBe("4821");
     expect(screen.getByTestId("code-expiry-p1").textContent).toMatch(/until \d\d:\d\d/);
     expect(bodies(calls, "POST", "/api/auth/pairing-codes")).toEqual([{ seat: "p1" }]);
-    expect(screen.getByTestId("pairing-state-p1").textContent).toBe("(not paired)");
+    expect(screen.getByTestId("pairing-state-p1").textContent).toBe("Not connected");
 
     // The device pairs: the session.state signal re-reads the view and the seat shows paired.
-    view = { ...view, paired_seats: ["p1"] };
+    view = { ...view, paired_seats: ["p1"], devices: { p1: { paired: true, connected: true, last_seen: null } } };
     act(() => {
       sockets[0]!.triggerOpen();
       sockets[0]!.triggerMessage({ type: "ready" });
@@ -356,10 +357,10 @@ describe("Lobby page", () => {
       });
     });
     await waitFor(() =>
-      expect(screen.getByTestId("pairing-state-p1").textContent).toBe("(paired)"),
+      expect(screen.getByTestId("pairing-state-p1").textContent).toBe("Connected"),
     );
     expect(screen.getByTestId("paired-p1").textContent).toBe("Device paired");
-    expect(screen.getByTestId("paired-p2").textContent).toBe("No device yet");
+    expect(screen.getByTestId("paired-p2").textContent).toBe("No device paired");
 
     await user.click(screen.getByTestId("start-session"));
     expect(await screen.findByTestId("play-page")).toBeTruthy();
@@ -1289,7 +1290,7 @@ it.each(["lobby", "playing"] as const)("prepares and reviews shelf pictures whil
     }));
     render(<ParentApp />);
     if (status === "playing") await userEvent.click(await screen.findByText("Prepare more pictures"));
-    const panel = within(await screen.findByRole("region", { name: "Prepare shelf pictures" }));
+    const panel = within(await screen.findByRole("region", { name: "Pictures for tonight" }));
     expect(panel.getAllByRole("button")).toHaveLength(5);
     const input = panel.getByRole<HTMLTextAreaElement>("textbox");
     const generate = panel.getByRole<HTMLButtonElement>("button", { name: "Generate pictures" });
@@ -1304,7 +1305,7 @@ it.each(["lobby", "playing"] as const)("prepares and reviews shelf pictures whil
     expect(input.value).toBe("");
     expect((await panel.findByRole<HTMLImageElement>("img", { name: "Vimble" })).src).toMatch(/^blob:/);
     expect(callsTo(calls, "GET", file + first)[0].headers.get(TOKEN_HEADER)).toBe(TOKEN);
-    await userEvent.click(panel.getByRole("button", { name: "Approve Vimble for shelf" }));
+    await userEvent.click(panel.getByRole("button", { name: "Approve Vimble for tonight" }));
     await userEvent.click(panel.getByRole("button", { name: "Reject Pevrin" }));
     expect(bodies(calls, "POST", shelf + "/" + first + "/approve")).toEqual([{}]);
     expect(bodies(calls, "POST", shelf + "/" + second + "/reject")).toEqual([{}]);

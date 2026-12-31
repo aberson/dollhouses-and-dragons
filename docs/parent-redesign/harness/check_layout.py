@@ -197,7 +197,7 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
             post(shelf + "/pregenerate", {"titles": titles}, token)
             page.get_by_text("Prepare more pictures", exact=True).click()
             for title in titles:
-                button = page.get_by_role("button", name=f"Approve {title} for shelf", exact=True)
+                button = page.get_by_role("button", name=f"Approve {title} for tonight", exact=True)
                 button.click(timeout=90_000)
             page.get_by_text("Prepare more pictures", exact=True).click()
             strip = page.get_by_role("region", name="Picture shelf")

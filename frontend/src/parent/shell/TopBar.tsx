@@ -14,6 +14,7 @@ import { seatName } from "../play/AskBox";
 import type { ParentView } from "../../shared/types";
 
 interface TopBarProps {
+  step?: string;
   signOut?: () => void;
   api: ApiClient;
   sessionOpen: boolean;
@@ -29,7 +30,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
-  signOut, api, sessionOpen, transcriptSessionId, revision = 0, view, onEnd, ending, endError, heard, onMicChanged, onDevicesChanged,
+  step = "Play", signOut, api, sessionOpen, transcriptSessionId, revision = 0, view, onEnd, ending, endError, heard, onMicChanged, onDevicesChanged,
 }: TopBarProps): JSX.Element {
   const [deviceSeat, setDeviceSeat] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -122,14 +123,14 @@ export function TopBar({
     <SettingsPanel snapshot={snapshot} busy={busy} sessionOpen={sessionOpen}
       onPause={pause} onSave={write} />
   );
-  if (view) {
-    const waiting = waitingCount(view);
-    return <section className="play-top" aria-label="Play controls">
-      <div className="play-id"><strong>Dollhouses and Dragons</strong><span>{view.campaign.name} · {view.session.name}</span></div>
-      <nav aria-label="Adventure steps"><span>Home</span> › <span>Get ready</span> › <b aria-current="step">Play</b> › <span>Wrap up</span></nav>
+  return <><section className="play-top" aria-label={view ? "Play controls" : "Game settings"}>
+      <div className="play-id"><strong>Dollhouses and Dragons</strong>{view && <span>{view.campaign.name} · {view.session.name}</span>}</div>
+      <nav aria-label="Adventure steps">{["Home", "Get ready", "Play", "Wrap up"].map((name, i) =>
+        <span key={name}>{i > 0 && " \u203a "}{name === step ? <b aria-current="step">{name}</b> : name}</span>
+      )}</nav>
       <div className="play-tools">
-        {mic}
-        {Object.entries(view.devices).map(([seat, device]) => {
+        {(view || transcriptSessionId) && mic}
+        {view && Object.entries(view.devices).map(([seat, device]) => {
           const player = view.state.players.find((p) => p.seat === seat);
           const label = player ? seatName(player) : "Shared tablet";
           const person = view.child_views[seat]?.me;
@@ -138,20 +139,20 @@ export function TopBar({
               setOpen(false); setConfirming(false); setDeviceSeat(deviceSeat === seat ? null : seat);
             }} />;
         })}
-        <span className="waiting-count">{waiting} waiting</span>
+        {view && <span className="waiting-count">{waitingCount(view)} waiting</span>}
         <button type="button" aria-expanded={open} disabled={busy}
           onClick={() => { setDeviceSeat(null); setConfirming(false); setOpen(!open); }}>Settings</button>
-        <button type="button" disabled={ending} onClick={() => { setDeviceSeat(null); setOpen(false); setConfirming(true); }}>
+        {view ? <button type="button" disabled={ending} onClick={() => { setDeviceSeat(null); setOpen(false); setConfirming(true); }}>
           End session
-        </button>
+        </button> : <button onClick={signOut}>Sign out</button>}
       </div>
       {open && <section className="play-pop" role="dialog" aria-label="Settings">
         <h2>Settings</h2>
         {panel || (!error && <p>Loading settings...</p>)}
-        <button onClick={signOut}>Sign out</button>
+        {view && <button onClick={signOut}>Sign out</button>}
         <button onClick={() => setOpen(false)}>Close settings</button>
       </section>}
-      {confirming && <section className="play-pop" role="dialog" aria-label="End session">
+      {confirming && view && <section className="play-pop" role="dialog" aria-label="End session">
         <h2>End {view.session.name}?</h2>
         <p>The tablets return to pairing and the story is saved.</p>
         <button className="primary" autoFocus disabled={ending} onClick={() => setConfirming(false)}>
@@ -161,20 +162,7 @@ export function TopBar({
         {endError && <p role="alert">{endError}</p>}
       </section>}
       {error && <p className="play-status-error" role="alert">{error}</p>}
-    </section>;
-  }
-  return (
-    <>
-      <section aria-label="Game settings" style={{ maxWidth: 640, margin: "8px auto", padding: 8 }}>
-        <button type="button" aria-expanded={open} disabled={busy}
-          onClick={() => { setError(""); setOpen(!open); }}>Settings</button>
-        {error && <p role="alert">{error}</p>}
-        {open && !snapshot && !error && <p>Loading settings...</p>}
-        {panel}
-      </section>
-      {transcriptSessionId && (
-        <>{mic}<HeardTab transcript={transcript} /></>
-      )}
-    </>
-  );
+    </section>
+    {transcriptSessionId && !view && <div className="lobby-transcript play-card"><HeardTab transcript={transcript} /></div>}
+    </>;
 }
