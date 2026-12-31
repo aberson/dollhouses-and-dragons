@@ -149,6 +149,43 @@ def test_campaign_shelf_through_two_sessions(client):
     assert len(jobs.provider.prompts) == before
 
 
+def test_keep_scene_for_later_preserves_both_child_screens(client):
+    cid, sid = open_session(client, players=("Child A", "Child B"))
+    session = f"/api/sessions/{sid}"
+    app = client.app
+    jobs = app.state.image_jobs
+    jobs.provider = FakeImageProvider(size=(64, 64))
+    children = [{"X-Dnd-Token": pair_child(app, client, seat)} for seat in ("p1", "p2")]
+    client.post(session + "/start").raise_for_status()
+    client.post(session + "/state", json={"op": "set_scene", "title": "Rilvor"}).raise_for_status()
+
+    def request():
+        client.post(session + "/images/request").raise_for_status()
+        client.portal.call(jobs.wait_idle)
+        return client.get("/api/sessions/current").json()["state"]["pending_images"][0]["image_id"]
+
+    showing = request()
+    client.post(session + f"/images/{showing}/approve").raise_for_status()
+    later = request()
+    assert later != showing
+    views = [client.get("/api/child/view", headers=h).json() for h in children]
+    client.post(
+        session + f"/images/{later}/approve", json={"keep_for_later": True}
+    ).raise_for_status()
+    assert client.get("/api/sessions/current").json()["state"]["main_image_id"] == showing
+    assert later in [p["shelf_id"] for p in client.get(f"/api/campaigns/{cid}/shelf").json()]
+    for child, before in zip(children, views, strict=True):
+        after = client.get("/api/child/view", headers=child).json()
+        assert after == {**before, "version": before["version"] + 1}
+        for location in (sid, "shelf"):
+            assert (
+                client.get(f"/api/files/{cid}/{location}/{later}", headers=child).status_code == 403
+            )
+    client.post(session + f"/shelf/{later}/show").raise_for_status()
+    for child in children:
+        assert client.get(f"/api/files/{cid}/shelf/{later}", headers=child).status_code == 200
+
+
 @pytest.mark.parametrize("titles", [[], ["Vimble"] * 13, ["  "], ["A" * 81]])
 def test_invalid_titles_leave_queue_empty(client, titles):
     cid, sid = open_session(client)

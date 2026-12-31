@@ -91,6 +91,10 @@ class GameState:
                 "encounter": self.encounter,
                 "steer_notes": self.steer_notes,
                 "open_jobs": self.open_jobs,
+                "jobs": [
+                    {"job_id": key, **{k: job[k] for k in PUBLIC_JOB_FIELDS}}
+                    for key, job in self.jobs.items()
+                ],
             }
         )
 
@@ -328,6 +332,9 @@ def _action_reopened(state: GameState, event: Event) -> None:
         state.undo = None
 
 
+PUBLIC_JOB_FIELDS = ("purpose", "seat", "title", "requested_at", "origin")
+
+
 def _image_requested(state: GameState, event: Event) -> None:
     job_id = _text(event.data, "job_id")
     if not job_id or job_id in state.jobs:
@@ -335,15 +342,19 @@ def _image_requested(state: GameState, event: Event) -> None:
     state.jobs[job_id] = {
         "purpose": _text(event.data, "purpose") or "scene",
         "seat": _opt_text(event.data, "seat"),
+        "requested_at": event.ts,
+        "origin": event.data.get("origin", "parent"),
+        "title": "Avatar",
     }
     if state.jobs[job_id]["purpose"] == "scene":
-        state.jobs[job_id]["scene_title"] = state.scene["title"] or "Scene picture"
+        state.jobs[job_id]["title"] = state.scene["title"] or "Scene picture"
         state.last_picture_subject = copy.deepcopy(state.picture_subject())
     elif state.jobs[job_id]["purpose"] == "shelf":
         state.jobs[job_id]["title"] = _text(event.data, "title")
     elif state.jobs[job_id]["purpose"] == "avatar":
         player = _find_player(state, _text(event.data, "seat"))
         if player is not None:
+            state.jobs[job_id]["title"] = player["name"] or "Avatar"
             state.jobs[job_id]["character_id"] = player["character_id"]
             reference = _opt_text(event.data, "reference")
             if reference:
@@ -363,16 +374,14 @@ def _image_ready(state: GameState, event: Event) -> None:
     image_id = _text(event.data, "image_id")
     if meta is None or not image_id:
         return
-    if "scene_title" in meta:
-        state.pending_scene_titles[image_id] = meta["scene_title"]
+    if meta["purpose"] == "scene":
+        state.pending_scene_titles[image_id] = meta["title"]
     if meta.get("character_id"):
         state.avatar_characters[image_id] = meta["character_id"]
     state.pending_images.append(
         {
             "image_id": image_id,
-            "purpose": meta["purpose"],
-            "seat": meta["seat"],
-            **({"title": meta["title"]} if "title" in meta else {}),
+            **{key: meta[key] for key in PUBLIC_JOB_FIELDS},
         }
     )
 
@@ -408,7 +417,7 @@ def _image_approved(state: GameState, event: Event) -> None:
             or "Scene picture"
         )
         state.shelf_entries[image_id] = (title, event.ts)
-    if pending["purpose"] == "scene":
+    if pending["purpose"] == "scene" and not event.data.get("keep_for_later"):
         state.main_image_id = image_id
         state.main_from_shelf = False
 

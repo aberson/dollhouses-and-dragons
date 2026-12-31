@@ -296,6 +296,7 @@ non-zero when a watched element moved.
 ### Step 27: Pictures in the tray say what they are
 - **Problem:** A waiting picture has no title, no age and no origin, a picture being made has no timer, and a new picture can only be shown at once or rejected (P8, C6).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers deep --isolation worktree
 - **Files:** `src/dnd/game/state.py`, `src/dnd/ai/image_jobs.py`, `src/dnd/api/images.py`, `src/dnd/storage/shelf.py`, `frontend/src/shared/types.ts`, `frontend/src/parent/play/WaitingTray.tsx`, `frontend/src/parent/components/PendingPictures.tsx`, `tests/test_image_jobs.py`, `tests/test_shelf.py`, `tests/test_files_gate.py`, `tests/test_state.py`, `frontend/src/parent/components/pictures.test.tsx`

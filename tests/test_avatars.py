@@ -169,7 +169,14 @@ def test_redo_reuses_private_reference_until_decision_or_character_change(
     assert run_refs[0] == run_refs[1]
     assert new != old
     assert _state(parent)["pending_images"] == [
-        {"purpose": "avatar", "seat": "p1", "image_id": new}
+        {
+            "purpose": "avatar",
+            "seat": "p1",
+            "image_id": new,
+            "title": "Brumplefin",
+            "requested_at": read_events(app, cid, sid)[-2]["ts"],
+            "origin": "parent",
+        }
     ]
     assert parent.get(f"/api/files/{cid}/{sid}/{old}").status_code == 404
     assert len(list(folder.glob("avatar-ref-*.jpg"))) == 1
@@ -408,9 +415,20 @@ def test_redo_is_scoped_to_the_seat_with_the_pending_avatar(lobby, app, parent):
     saved = reference.read_bytes()
 
     first = request_picture(parent, app, sid, seat="p1")
+    requests = [e for e in read_events(app, cid, sid) if e["type"] == "image_requested"]
     pending = [
-        {"purpose": "avatar", "seat": "p2", "image_id": second},
-        {"purpose": "avatar", "seat": "p1", "image_id": first},
+        {
+            "purpose": "avatar",
+            "seat": seat,
+            "image_id": image,
+            "title": title,
+            "requested_at": request["ts"],
+            "origin": "parent",
+        }
+        for seat, image, title, request in (
+            ("p2", second, "Velmip", requests[0]),
+            ("p1", first, "Brumplefin", requests[1]),
+        )
     ]
     assert _state(parent)["pending_images"] == pending
     events = read_events(app, cid, sid)

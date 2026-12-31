@@ -77,6 +77,12 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
         elif event == "suggestion":
             post(session + "/suggest-now", {}, token)
             page.get_by_role("article").first.wait_for(timeout=45_000)
+        elif event == "making":
+            page.get_by_test_id("picture-now").click()
+            page.locator('[data-testid^="making-job-"]').first.wait_for()
+            page.evaluate("window.scrollTo(0, 0)")
+        elif event == "ready":
+            page.locator('[data-testid^="approve-img-"]').first.wait_for(timeout=45_000)
         elif event == "picture":
             post(session + "/images/request", {}, token)
             page.locator('[data-testid^="approve-img-"]').first.wait_for(timeout=45_000)

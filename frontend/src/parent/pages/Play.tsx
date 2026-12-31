@@ -121,6 +121,7 @@ export function Play(props: PlayProps): JSX.Element {
           campaignId={campaign.id}
           sessionId={session.id}
           pending={state.pending_images.filter((image) => image.purpose !== "shelf")}
+          jobs={state.jobs ?? []}
           openJobs={state.open_jobs.length}
           mainImageId={state.main_image_id}
           onChanged={onChanged}

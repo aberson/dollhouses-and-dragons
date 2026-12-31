@@ -156,6 +156,26 @@ describe("Pictures on the Play page", () => {
     expect(posted[0]!.headers.get(TOKEN_HEADER)).toBe(TOKEN);
   });
 
+  it("shows the running request age and origin in the making row", async () => {
+    const current = view([], null, ["job-3"]);
+    const start = Date.parse("2026-01-01T12:00:00Z");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start + 62000);
+    try {
+      current.state.jobs = [{
+        job_id: "job-3", title: "Rivlen", seat: null, purpose: "scene",
+        origin: "timer", requested_at: "2026-01-01T12:00:00Z",
+      }];
+      fakeServer(routes({ "GET /api/sessions/current": () => json(200, current) }));
+      render(<ParentApp />);
+      const row = await screen.findByTestId("making-job-3");
+      expect(row.textContent).toContain("Making Rivlen ? 1:02 ? made by the timer");
+      clock.mockReturnValue(start + 63000);
+      await waitFor(() => expect(row.textContent).toContain("1:03"), { timeout: 2500 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("explains a full queue", async () => {
     fakeServer(
       routes({
@@ -429,6 +449,9 @@ it("requests a retained-reference redo from the play page", async () => {
     [`POST ${redo}`]: () => json(202, { version: 10 }),
   }));
   render(<ParentApp />);
+  await screen.findByRole("button", { name: "Keep avatar" });
+  expect(screen.queryByRole("button", { name: "Show the children" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Keep for later" })).toBeNull();
   await userEvent.click(await screen.findByRole("button", { name: "Redo avatar" }));
   expect(callsTo(calls, "POST", redo)).toHaveLength(1);
   expect(callsTo(calls, "POST", redo)[0]!.body).toBeUndefined();

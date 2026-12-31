@@ -514,7 +514,14 @@ def test_c10_unfinished_image_request_becomes_failed_on_load(engine: Engine) -> 
     assert lines[-1]["data"] == {"job_id": "job-1", "reason": "restart"}
     assert handle.state.open_jobs == []
     assert handle.state.pending_images == [
-        {"image_id": "img-3fa9c2d1b07e.jpg", "purpose": "avatar", "seat": "p1"}
+        {
+            "image_id": "img-3fa9c2d1b07e.jpg",
+            "purpose": "avatar",
+            "seat": "p1",
+            "title": "Avatar",
+            "requested_at": NOW,
+            "origin": "parent",
+        }
     ]
     # A second load (a second restart) finds nothing left to recover.
     fresh = Engine(engine.paths, clock=engine.clock)

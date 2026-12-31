@@ -24,7 +24,7 @@ import logging
 from collections.abc import Sequence
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Body, Depends, Request, status
 
 from dnd.ai.image_jobs import ImageJobQueue
 from dnd.api.auth_dep import Parent, require_parent
@@ -66,10 +66,13 @@ def _require_pending(state: GameState, image_id: str, *, shelf: bool) -> dict[st
 
 
 def decide_approve(
-    state: GameState, image_id: str, *, shelf: bool = False
+    state: GameState, image_id: str, *, shelf: bool = False, keep_for_later: bool = False
 ) -> Sequence[tuple[str, object]]:
     pending = _require_pending(state, image_id, shelf=shelf)
-    events: list[tuple[str, object]] = [("image_approved", {"image_id": image_id})]
+    decision: dict[str, object] = {"image_id": image_id}
+    if keep_for_later and pending["purpose"] == "scene":
+        decision["keep_for_later"] = True
+    events: list[tuple[str, object]] = [("image_approved", decision)]
     if pending["purpose"] == "avatar":
         seat = pending["seat"]
         player = find_player(state, seat)
@@ -107,10 +110,17 @@ async def post_image_request(
 
 @router.post("/{sid}/images/{image_id}/approve")
 async def post_image_approve(
-    session_id: SessionId, image_id: ImageId, _: Parent, engine: EngineDep, jobs: ImageJobsDep
+    session_id: SessionId,
+    image_id: ImageId,
+    _: Parent,
+    engine: EngineDep,
+    jobs: ImageJobsDep,
+    keep_for_later: Annotated[bool, Body(embed=True)] = False,
 ) -> dict[str, int]:
     cid, sid = await asyncio.to_thread(open_session_key, engine, session_id)
-    events = await engine.transact(cid, sid, lambda state: decide_approve(state, image_id))
+    events = await engine.transact(
+        cid, sid, lambda state: decide_approve(state, image_id, keep_for_later=keep_for_later)
+    )
     await jobs.publish_pending(cid, sid)
     return {"version": events[-1].seq}
 

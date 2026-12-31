@@ -5,12 +5,12 @@
 // Every picture is fetched through the shared request wrapper and shown from an object URL that
 // is released when it is no longer shown (useObjectUrl).
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { JSX } from "react";
 
 import { ApiError, sessionImagePath } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
-import type { ImageRequestResponse, PendingImage, VersionResponse } from "../../shared/types";
+import type { ImageRequestResponse, PendingImage, PictureJob, VersionResponse } from "../../shared/types";
 import { useObjectUrl } from "../../shared/useObjectUrl";
 
 const REQUEST_ERRORS: Record<string, string> = {
@@ -61,13 +61,23 @@ interface PendingCardProps {
   onChanged: () => void;
 }
 
+export function Elapsed({ since }: { since: string }): JSX.Element {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - Date.parse(since)) / 1000));
+  return <time dateTime={since}>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</time>;
+}
+
 function PendingCard(props: PendingCardProps): JSX.Element {
   const { api, campaignId, sessionId, picture, onChanged } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = picture.image_id;
 
-  async function decide(action: "approve" | "reject"): Promise<void> {
+  async function decide(action: "approve" | "reject" | "keep"): Promise<void> {
     setBusy(true);
     setError(null);
     try {
@@ -75,7 +85,8 @@ function PendingCard(props: PendingCardProps): JSX.Element {
       if (action === "reject" && picture.purpose === "avatar") {
         await api.request(`${base}/players/${picture.seat}/avatar?redo=${id}`, { method: "POST" });
       } else {
-        await api.post<VersionResponse>(`${base}/images/${id}/${action}`, {});
+        const path = action === "keep" ? "approve" : action;
+        await api.post<VersionResponse>(`${base}/images/${id}/${path}`, action === "keep" ? { keep_for_later: true } : {});
       }
       onChanged();
     } catch (err) {
@@ -90,6 +101,9 @@ function PendingCard(props: PendingCardProps): JSX.Element {
       data-testid={`pending-${id}`}
       style={{ border: "1px solid #ccc", borderRadius: 8, padding: 8, marginBottom: 8 }}
     >
+      <strong>{picture.purpose === "avatar" ? "Avatar: " : ""}{picture.title}</strong>
+      {picture.requested_at && <> ? <Elapsed since={picture.requested_at} /></>}
+      {picture.origin === "timer" && <span> ? made by the timer</span>}
       <Picture
         api={api}
         path={sessionImagePath(campaignId, sessionId, id)}
@@ -103,15 +117,16 @@ function PendingCard(props: PendingCardProps): JSX.Element {
           disabled={busy}
           onClick={() => void decide("approve")}
         >
-          Approve (show the children)
+          {picture.purpose === "avatar" ? "Keep avatar" : "Show the children"}
         </button>
+        {picture.purpose === "scene" && <button type="button" disabled={busy} onClick={() => void decide("keep")}>Keep for later</button>}
         <button
           type="button"
           data-testid={`reject-${id}`}
           disabled={busy}
           onClick={() => void decide("reject")}
         >
-          {picture.purpose === "avatar" ? "Redo avatar" : "Reject (delete)"}
+          {picture.purpose === "avatar" ? "Redo avatar" : "Throw away"}
         </button>
       </div>
       {error !== null && (
@@ -129,6 +144,7 @@ export interface PendingPicturesProps {
   sessionId: string;
   pending: PendingImage[];
   openJobs: number;
+  jobs: PictureJob[];
   mainImageId: string | null;
   onChanged: () => void;
 }
@@ -165,6 +181,12 @@ export function PendingPictures(props: PendingPicturesProps): JSX.Element {
       >
         Picture now
       </button>{" "}
+      {props.jobs.map(job => (
+        <p key={job.job_id} data-testid={`making-${job.job_id}`}>
+          Making {job.purpose === "avatar" ? "avatar: " : ""}{job.title} ? <Elapsed since={job.requested_at} />
+          {job.origin === "timer" && " ? made by the timer"}
+        </p>
+      ))}
       {openJobs > 0 && (
         <span data-testid="pictures-in-progress">
           Making {openJobs} {openJobs === 1 ? "picture" : "pictures"}...

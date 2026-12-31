@@ -173,8 +173,19 @@ export interface ShelfPicture {
   created_at: string;
 }
 
+export interface PictureJob {
+  job_id: string;
+  title: string;
+  purpose: "scene" | "avatar" | "shelf";
+  seat: string | null;
+  requested_at: string;
+  origin: "parent" | "timer";
+}
+
 export interface PendingImage {
   title?: string;
+  requested_at?: string;
+  origin?: "parent" | "timer";
   image_id: string;
   purpose: "scene" | "avatar" | "shelf";
   seat: string | null;
@@ -199,6 +210,7 @@ export interface GameState {
   pending_images: PendingImage[];
   action_set: ParentActionSet | null;
   open_jobs: string[];
+  jobs?: PictureJob[];
 }
 
 // The `images.pending` payload (src/dnd/ai/image_jobs.py publish_pending).

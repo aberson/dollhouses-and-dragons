@@ -39,6 +39,7 @@ def test_timer_starts_only_when_playing(pacing, parent):
     assert queue.provider.prompts == []
     tick(1)
     assert len(queue.provider.prompts) == 1
+    assert _state(parent)["pending_images"][0]["origin"] == "timer"
 
 
 def test_picture_interval_limits_and_scope(pacing, app, parent):

@@ -368,7 +368,7 @@ class ImageJobQueue:
     # -- requests ----------------------------------------------------------------------------------
 
     def _decide_request(
-        self, state: GameState, seed: dict[str, Any] | None
+        self, state: GameState, seed: dict[str, Any] | None, origin: str = "parent"
     ) -> Sequence[tuple[str, object]]:
         require_playing(state)
         if len(state.open_jobs) >= self.max_open:
@@ -377,7 +377,8 @@ class ImageJobQueue:
             )
         job_id = job_id_for(state.version + 1)
         prompt = scene_picture_prompt(state, seed)
-        return [("image_requested", {"job_id": job_id, "purpose": PURPOSE_SCENE, "prompt": prompt})]
+        data = {"job_id": job_id, "purpose": PURPOSE_SCENE, "prompt": prompt, "origin": origin}
+        return [("image_requested", data)]
 
     async def request_avatar(
         self,
@@ -423,6 +424,7 @@ class ImageJobQueue:
                 raise AppError("Decide the pending avatar first", code="avatar_pending", status=409)
             data = {
                 "purpose": "avatar",
+                "origin": "parent",
                 "job_id": job_id_for(state.version + len(events) + 1),
                 "seat": seat,
                 "prompt": avatar_picture_prompt(player["name"]),
@@ -466,6 +468,7 @@ class ImageJobQueue:
                     "image_requested",
                     {
                         "purpose": "shelf",
+                        "origin": "parent",
                         "title": title,
                         "prompt": scene_picture_prompt(
                             GameState(scene={"title": title, "detail": ""})
@@ -538,7 +541,7 @@ class ImageJobQueue:
                 or len(state.open_jobs) >= self.max_open
             ):
                 raise _SkipPicture
-            return self._decide_request(state, options.get("seed"))
+            return self._decide_request(state, options.get("seed"), "timer")
 
         try:
             events = await self.engine.transact(*key, decide)

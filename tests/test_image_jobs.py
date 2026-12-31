@@ -199,7 +199,19 @@ def test_c6_request_appends_image_requested_and_returns_at_once(
     assert requested[0]["data"]["job_id"] == body["job_id"]
     assert requested[0]["data"]["purpose"] == "scene"
     assert "Moss Meadow" in requested[0]["data"]["prompt"]
-    assert body["job_id"] in _state(parent)["open_jobs"]
+    assert requested[0]["data"]["origin"] == "parent"
+    state = _state(parent)
+    assert state["open_jobs"] == [body["job_id"]]
+    assert state["jobs"] == [
+        {
+            "job_id": body["job_id"],
+            "purpose": "scene",
+            "seat": None,
+            "title": "Moss Meadow",
+            "requested_at": requested[0]["ts"],
+            "origin": "parent",
+        }
+    ]
     provider.release.set()
     _wait_idle(parent, app)
     state = _state(parent)
@@ -219,7 +231,14 @@ def test_c6_the_job_runs_in_the_background_and_becomes_a_pending_picture(
     image_id = ready[0]["data"]["image_id"]
     assert IMAGE_ID_RE.fullmatch(image_id)
     assert _state(parent)["pending_images"] == [
-        {"image_id": image_id, "purpose": "scene", "seat": None}
+        {
+            "image_id": image_id,
+            "purpose": "scene",
+            "seat": None,
+            "title": "Moss Meadow",
+            "requested_at": next(e["ts"] for e in events if e["type"] == "image_requested"),
+            "origin": "parent",
+        }
     ]
 
 

@@ -1,0 +1,33 @@
+{
+  "viewport": {
+    "width": 1366,
+    "height": 800
+  },
+  "passed": true,
+  "positions": {
+    "initial": {
+      "[data-testid=show-action-set]": {
+        "x": 236.0625,
+        "y": 592.59375,
+        "width": 244.21875,
+        "height": 21
+      }
+    },
+    "making": {
+      "[data-testid=show-action-set]": {
+        "x": 236.0625,
+        "y": 592.59375,
+        "width": 244.21875,
+        "height": 21
+      }
+    },
+    "ready": {
+      "[data-testid=show-action-set]": {
+        "x": 236.0625,
+        "y": 592.59375,
+        "width": 244.21875,
+        "height": 21
+      }
+    }
+  }
+}

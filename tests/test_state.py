@@ -98,7 +98,16 @@ EXPECTED_DICT: dict[str, Any] = {
     "npcs": [{"name": "Owl", "detail": "Wise"}],
     "enemies": [{"name": "Goose", "detail": "Honks"}],
     "main_image_id": "img-bbbbbbbbbbbb.jpg",
-    "pending_images": [{"image_id": "img-dddddddddddd.jpg", "purpose": "scene", "seat": None}],
+    "pending_images": [
+        {
+            "image_id": "img-dddddddddddd.jpg",
+            "purpose": "scene",
+            "seat": None,
+            "title": "Cave",
+            "origin": "parent",
+            "requested_at": NOW,
+        }
+    ],
     "action_set": {
         "id": "act-37",
         "prompt": "Which door?",
@@ -108,6 +117,16 @@ EXPECTED_DICT: dict[str, Any] = {
     },
     "steer_notes": ["the goose is friendly"],
     "open_jobs": ["job-27"],
+    "jobs": [
+        {
+            "job_id": "job-27",
+            "purpose": "scene",
+            "seat": None,
+            "title": "Cave",
+            "origin": "parent",
+            "requested_at": NOW,
+        }
+    ],
 }
 
 
@@ -162,8 +181,8 @@ def test_c11_fold_handles_every_event_type() -> None:
 def test_c11_fold_produces_section_3_shape() -> None:
     state = fold(_events())
     assert state.to_dict() == EXPECTED_DICT
-    assert state.jobs == {"job-27": {"purpose": "scene", "seat": None, "scene_title": "Cave"}}
-    assert "jobs" not in state.to_dict()
+    assert set(state.jobs) == {"job-27"}
+    assert state.to_dict()["jobs"] == EXPECTED_DICT["jobs"]
 
 
 def test_c11_initial_state() -> None:
@@ -181,6 +200,7 @@ def test_c11_initial_state() -> None:
         "action_set": None,
         "steer_notes": [],
         "open_jobs": [],
+        "jobs": [],
     }
 
 
@@ -283,7 +303,8 @@ def test_c11_unknown_type_rejected_by_fold() -> None:
         fold([Event(seq=1, ts=NOW, type="bogus", data={})])
 
 
-def test_c11_rebuild_from_file_equals_in_memory(engine: Engine) -> None:
+def test_c11_rebuild_from_file_equals_in_memory(paths) -> None:
+    engine = Engine(paths, clock=lambda: NOW)
     cid = create_campaign(engine.paths, "Adventure 1", NOW)["id"]
     options = SessionOptions(whisper=False, players=2, view_mode="party")
     sid = asyncio.run(engine.create_session(cid, "One", options))["id"]
