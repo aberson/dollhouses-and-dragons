@@ -174,6 +174,7 @@ export interface ShelfPicture {
 }
 
 export interface PictureJob {
+  description?: string;
   job_id: string;
   title: string;
   purpose: "scene" | "avatar" | "shelf";
@@ -183,6 +184,7 @@ export interface PictureJob {
 }
 
 export interface PendingImage {
+  description?: string;
   title?: string;
   requested_at?: string;
   origin?: "parent" | "timer";

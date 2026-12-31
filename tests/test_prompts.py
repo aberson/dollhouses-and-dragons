@@ -119,6 +119,18 @@ def test_custom_style_counts_towards_scene_budget_and_is_capped():
     assert "scene" in _data_line(prompt)
 
 
+def test_description_shortens_only_after_other_values():
+    state = _state(scene={"title": "v" * 200, "detail": ""})
+    detail = '"' * 400
+    prompt = scene_picture_prompt(state, description=detail, style="v" * 400)
+    assert _data_line(prompt)["scene"]["detail"] == detail
+    prompt = scene_picture_prompt(state, description=detail, style='"' * 400)
+    data = _data_line(prompt)
+    assert len(prompt) <= 2000
+    assert data["scene"]["title"] == ""
+    assert 0 < len(data["scene"]["detail"]) < 400
+
+
 def test_c15_an_empty_state_still_makes_a_valid_prompt() -> None:
     prompt = scene_picture_prompt(GameState(status="playing"))
     assert _data_line(prompt) == {"scene": {"title": ""}}

@@ -92,7 +92,7 @@ class GameState:
                 "steer_notes": self.steer_notes,
                 "open_jobs": self.open_jobs,
                 "jobs": [
-                    {"job_id": key, **{k: job[k] for k in PUBLIC_JOB_FIELDS}}
+                    {"job_id": key, **{k: job[k] for k in PUBLIC_JOB_FIELDS if k in job}}
                     for key, job in self.jobs.items()
                 ],
             }
@@ -335,7 +335,7 @@ def _action_reopened(state: GameState, event: Event) -> None:
         state.undo = None
 
 
-PUBLIC_JOB_FIELDS = ("purpose", "seat", "title", "requested_at", "origin")
+PUBLIC_JOB_FIELDS = ("purpose", "seat", "title", "requested_at", "origin", "description")
 
 
 def _image_requested(state: GameState, event: Event) -> None:
@@ -351,6 +351,8 @@ def _image_requested(state: GameState, event: Event) -> None:
     }
     if state.jobs[job_id]["purpose"] == "scene":
         state.jobs[job_id]["title"] = state.scene["title"] or "Scene picture"
+        if description := _opt_text(event.data, "description"):
+            state.jobs[job_id]["description"] = description
         state.last_picture_subject = copy.deepcopy(state.picture_subject())
     elif state.jobs[job_id]["purpose"] == "shelf":
         state.jobs[job_id]["title"] = _text(event.data, "title")
@@ -384,7 +386,7 @@ def _image_ready(state: GameState, event: Event) -> None:
     state.pending_images.append(
         {
             "image_id": image_id,
-            **{key: meta[key] for key in PUBLIC_JOB_FIELDS},
+            **{key: meta[key] for key in PUBLIC_JOB_FIELDS if key in meta},
         }
     )
 

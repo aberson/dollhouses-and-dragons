@@ -76,7 +76,7 @@ main[data-page=parent] .primary, .ask-footer [type=submit], .suggested-copy + bu
 .ask-box [aria-label="Suggested question"] { background: var(--tint); border: 1px solid #cfc6e6; border-radius: 10px; padding: 8px 10px; }
 .suggested-copy { flex: 1 1 200px; }
 .suggested-copy > *, .tray-item > small, .pending-row strong, .pending-row small, .making-row > * { display: block; }
-.suggested-copy small, .tray-item small:not(.request-age) { color: var(--accent); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; font-weight: 700; }
+.suggested-copy small, .tray-item small:not(.request-age, .picture-detail) { color: var(--accent); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; font-weight: 700; }
 .suggested-copy span, .tray-item p { font-size: 13.5px; color: var(--soft); }
 .one-tap { margin: 8px 0; min-height: 28px; }
 .choice-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
@@ -212,3 +212,13 @@ main:has(.pin-card) { padding-top: clamp(28px, 13vh, 110px); }
 .settings-form fieldset:first-child label { display: grid; grid-template-columns: 1fr minmax(70px, .65fr); gap: 8px; }
 .settings-form fieldset:first-child > div { display: grid; grid-template-columns: 1fr 3ch; align-items: center; gap: 6px; }
 .settings-form input[type=range] { width: 100%; }
+
+.picture-box { position: fixed; z-index: 5; width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 16px);
+  overflow: auto; background: white; border: 2px solid var(--accent); border-radius: 12px; padding: 14px;
+  box-shadow: 0 10px 30px #211a3630; }
+.picture-box h3 { margin: 0 0 8px; font-size: 17px; }
+.picture-box textarea { display: block; width: 100%; font: inherit; resize: none; border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 9px; }
+.picture-count { display: block; text-align: right; }
+.tray-item .picture-detail { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere; }

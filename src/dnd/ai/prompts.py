@@ -7,7 +7,8 @@ The scene picture prompt has three parts, always in this order:
    characters' names, the NPCs and silly enemies) and the session's adventure seed, introduced
    as description only. Every value is cleaned (control and bidirectional characters removed,
    whitespace collapsed to single spaces, so no value can start a new line) and JSON-quoted, and
-   each is cut to a length cap;
+   each is cut to a length cap. A one-picture description replaces the scene detail, omits the
+   activity and is shortened only after the other values;
 3. the fixed output rule: copy the image tool's file into the current working folder as
    :data:`OUTPUT_FILENAME` and write nothing else.
 
@@ -64,15 +65,17 @@ def _cap(value: object, limit: int) -> str:
     return text[:limit].rstrip()
 
 
-def _scene_data(state: GameState, seed: Mapping[str, Any] | None, limit: int) -> dict[str, Any]:
+def _scene_data(
+    state: GameState, seed: Mapping[str, Any] | None, limit: int, description: str, foes_key: str
+) -> dict[str, Any]:
     data: dict[str, Any] = {}
     scene = {"title": _cap(state.scene.get("title"), limit)}
-    scene_detail = _cap(state.scene.get("detail"), limit)
+    scene_detail = description or _cap(state.scene.get("detail"), limit)
     if scene_detail:
         scene["detail"] = scene_detail
     data["scene"] = scene
     activity = _cap(state.activity.get("title"), limit)
-    if activity:
+    if activity and not description:
         data["activity"] = activity
     names = [_cap(p.get("name"), limit) for p in state.players if p.get("name")]
     if names:
@@ -82,7 +85,7 @@ def _scene_data(state: GameState, seed: Mapping[str, Any] | None, limit: int) ->
         data["friends"] = friends[:_MAX_LIST_ITEMS]
     foes = [_cap(e.get("name"), limit) for e in state.enemies]
     if foes:
-        data["silly_foes"] = foes[:_MAX_LIST_ITEMS]
+        data[foes_key] = foes[:_MAX_LIST_ITEMS]
     if isinstance(seed, Mapping):
         world = {key: _cap(seed.get(key), limit) for key in _SEED_KEYS if seed.get(key)}
         world = {key: value for key, value in world.items() if value}
@@ -128,12 +131,23 @@ def scene_picture_prompt(
     *,
     style: str = "",
     disabled_rules: frozenset[str] = frozenset(),
+    description: str = "",
     max_chars: int = MAX_IMAGE_PROMPT_CHARS,
 ) -> str:
     """The prompt for one scene picture of ``state`` (see the module docstring)."""
     preamble = _preamble(style, disabled_rules)
+    description = strip_controls(description)
+    foes_key = "foes" if "picture_rule_kind_creatures" in disabled_rules else "silly_foes"
     for limit in _VALUE_CAPS:
-        prompt = _assemble(_scene_data(state, seed, limit), preamble)
+        data = _scene_data(state, seed, limit, description, foes_key)
+        prompt = _assemble(data, preamble)
+        if len(prompt) <= max_chars:
+            return prompt
+    # Escaping can make the JSON longer. Keep the longest description prefix that fits.
+    while description:
+        description = description[:-1]
+        data["scene"]["detail"] = description
+        prompt = _assemble(data, preamble)
         if len(prompt) <= max_chars:
             return prompt
     raise ValueError("max_chars is too small for the fixed prompt parts")

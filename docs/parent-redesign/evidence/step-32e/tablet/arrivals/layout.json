@@ -1,0 +1,99 @@
+{
+  "viewport": {
+    "width": 820,
+    "height": 1180
+  },
+  "passed": true,
+  "positions": {
+    "initial": {
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      },
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      }
+    },
+    "suggestion": {
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      },
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      }
+    },
+    "making": {
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      },
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      }
+    },
+    "ready": {
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      },
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      }
+    },
+    "notice": {
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      },
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      }
+    },
+    "picture-box": {
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      },
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      }
+    }
+  },
+  "picture_box": {
+    "x": 452,
+    "y": 211.046875,
+    "width": 360,
+    "height": 266.828125
+  }
+}

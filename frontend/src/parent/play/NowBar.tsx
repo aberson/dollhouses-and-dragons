@@ -53,7 +53,7 @@ export function NowBar({ api, view, onChanged, replacement, editTurns }: Props) 
       <p>{picture && picture.title !== state.scene.title ? "Picture is still " : "Picture showing: "}
         {picture?.title ?? (state.main_image_id ? "Untitled picture" : "none")}</p>
       {state.main_image_id && !picture && <div className="current-thumb"><Picture api={api} path={sessionImagePath(view.campaign.id, view.session.id, state.main_image_id)} alt="The picture the children see" testId="parent-main-picture" /></div>}
-      <div className="shelf-row"><NewPicture offerScene={mismatch && !match} api={api} sessionId={view.session.id} onChanged={onChanged} />
+      <div className="shelf-row"><NewPicture scene={state.scene} offerScene={mismatch && !match} api={api} sessionId={view.session.id} onChanged={onChanged} />
       <ShelfStrip onPictures={setPictures} api={api} campaignId={view.campaign.id} sessionId={view.session.id}
         matchingId={match?.shelf_id} sceneTitle={state.scene.title} mainImageId={state.main_image_id} version={state.version} onChanged={onChanged} /></div>
     </div>

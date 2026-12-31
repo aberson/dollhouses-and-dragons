@@ -25,12 +25,14 @@ from collections.abc import Sequence
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Request, status
+from pydantic import BaseModel, StrictStr
 
 from dnd.ai.image_jobs import ImageJobQueue
 from dnd.api.auth_dep import Parent, require_parent
 from dnd.api.deps import EngineDep
 from dnd.api.sessions import SessionId, open_session_key
-from dnd.core.errors import ImageNotPendingError
+from dnd.core.errors import AppError, ImageNotPendingError
+from dnd.core.text import strip_controls
 from dnd.game.state import GameState
 from dnd.game.views import find_player
 from dnd.storage.images import delete_picture
@@ -99,12 +101,25 @@ def decide_reject(
     return [("image_rejected", {"image_id": image_id})]
 
 
+class ScenePictureRequest(BaseModel):
+    description: StrictStr = ""
+
+
 @router.post("/{sid}/images/request", status_code=status.HTTP_202_ACCEPTED)
 async def post_image_request(
-    session_id: SessionId, _: Parent, engine: EngineDep, jobs: ImageJobsDep
+    session_id: SessionId,
+    _: Parent,
+    engine: EngineDep,
+    jobs: ImageJobsDep,
+    body: ScenePictureRequest | None = None,
 ) -> dict[str, Any]:
     cid, sid = await asyncio.to_thread(open_session_key, engine, session_id)
-    event = await jobs.request_scene(cid, sid)
+    description = strip_controls(body.description) if body else ""
+    if len(description) > 400:
+        raise AppError(
+            "Picture description exceeds 400 characters", code="out_of_range", status=422
+        )
+    event = await jobs.request_scene(cid, sid, description)
     return {"job_id": event.data["job_id"], "version": event.seq}
 
 

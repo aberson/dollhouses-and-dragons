@@ -394,6 +394,15 @@ non-zero when a watched element moved.
 - **Produces:** Three parent-only switches shared across sessions. Each switch applies immediately to new scene, timer, prepared and avatar picture requests. With all three enabled, prompts retain the original wording.
 - **Evidence:** Run `check_setup_lobby.py --settings-only` against a fresh demo server with `--out docs/parent-redesign/evidence/step-32d`. The JSON records first-view visibility and the local screenshot is `settings-window.png`.
 
+### Step 32e: Describe one new scene picture
+
+- **Type:** code
+- **Status:** DONE (2026-12-31)
+- **Produces:** The parent can edit a scene description for one picture from either request button. The waiting tray shows that description while the job runs and while the picture awaits approval.
+- **Request:** Both buttons open a box prefilled with the scene title and detail. Submitting the original text keeps the existing request. An edit supplies an optional description, limited to 400 characters after cleaning. The prompt puts it in the scene detail, omits the activity, and trims other data first. Disabling the kind-creatures rule changes the enemy list key to `foes`.
+- **Approval:** The event, open job and pending picture retain the description. The description applies only to that job. The children see the resulting picture when the parent approves it for display.
+- **Evidence:** Run the layout harness with the Now bar and send button watched, using `--events busy picture-box` and `--events suggestion making ready notice picture-box` against fresh demo servers. Desktop and tablet measurements are under `docs/parent-redesign/evidence/step-32e/`.
+
 ### Step 33: Home screen
 - **Problem:** A returning parent cannot see what happened last time and must rebuild the session from an empty form (P2, P12).
 - **Type:** code

@@ -376,6 +376,7 @@ class ImageJobQueue:
         seed: dict[str, Any] | None,
         values: dict[str, Any],
         origin: str = "parent",
+        description: str = "",
     ) -> Sequence[tuple[str, object]]:
         require_playing(state)
         if len(state.open_jobs) >= self.max_open:
@@ -384,9 +385,15 @@ class ImageJobQueue:
             )
         job_id = job_id_for(state.version + 1)
         prompt = scene_picture_prompt(
-            state, seed, style=values["picture_style"], disabled_rules=self._disabled_rules(values)
+            state,
+            seed,
+            style=values["picture_style"],
+            disabled_rules=self._disabled_rules(values),
+            description=description,
         )
         data = {"job_id": job_id, "purpose": PURPOSE_SCENE, "prompt": prompt, "origin": origin}
+        if description:
+            data["description"] = description
         return [("image_requested", data)]
 
     async def request_avatar(
@@ -503,7 +510,9 @@ class ImageJobQueue:
         events = await self.engine.transact(cid, sid, decide, after_append=launch)
         return [event.data["job_id"] for event in events]
 
-    async def request_scene(self, campaign_id: str, session_id: str) -> Event:
+    async def request_scene(
+        self, campaign_id: str, session_id: str, description: str = ""
+    ) -> Event:
         """Append ``image_requested`` for a scene picture and start its job in the background."""
         if self._stopping:
             raise AppError("the server is stopping", code="server_stopping", status=503)
@@ -513,7 +522,9 @@ class ImageJobQueue:
         events = await self.engine.transact(
             campaign_id,
             session_id,
-            lambda state: self._decide_request(state, options.get("seed"), values),
+            lambda state: self._decide_request(
+                state, options.get("seed"), values, description=description
+            ),
         )
         return self._start_job(campaign_id, session_id, events[-1])
 

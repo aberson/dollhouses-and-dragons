@@ -48,7 +48,9 @@ def test_timer_starts_only_when_playing(pacing, parent):
     assert '"Soft pastels"' in prompt
     assert "Nothing scary, violent, gloomy or sad; any creature looks silly and kind." in prompt
     assert "No words, letters or numbers" not in prompt
-    assert _state(parent)["pending_images"][0]["origin"] == "timer"
+    pending = _state(parent)["pending_images"][0]
+    assert pending["origin"] == "timer"
+    assert "description" not in pending
 
 
 def test_manual_default_and_timer_guards(pacing, parent):

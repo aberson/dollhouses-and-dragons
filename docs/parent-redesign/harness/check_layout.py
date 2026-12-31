@@ -81,7 +81,7 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
         "id"
     ]
     session = f"/api/sessions/{sid}"
-    busy = events == ["busy"]
+    busy = "busy" in events
     for label, name in (("Child A", "Vimrel"), ("Child B", "Nuvrel")):
         player = {"label": label}
         if busy:
@@ -90,7 +90,10 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
     code = post("/api/auth/pairing-codes", {"seat": "p1"}, token)["code"]
     child = post("/api/auth/pair", {"code": code})["token"]
     post(session + "/start", {}, token)
-    post(session + "/state", {"op": "set_scene", "title": "Mavora"}, token)
+    scene = {"op": "set_scene", "title": "Mavora"}
+    if "picture-box" in events:
+        scene["detail"] = "Silver lanterns glow along the path."
+    post(session + "/state", scene, token)
     order = [{"kind": "seat", "id": "p1"}, {"kind": "seat", "id": "p2"}]
     post(session + "/encounter", {"op": "start", "order": order}, token)
     choices = (
@@ -138,7 +141,7 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
         post(request_picture, {}, token)
         page.get_by_role("button", name="Show the children").click(timeout=45_000)
         expect(page.locator(".picture-strip [aria-pressed=true] img")).to_be_visible()
-        post(request_picture, {}, token)
+        post(request_picture, {"description": "Silver mist drifts across Mavora."}, token)
         page.get_by_role("button", name="Keep for later").wait_for(timeout=45_000)
         response = page.request.put(
             "/api/settings",
@@ -156,22 +159,38 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
         expect(page.get_by_role("button", name="Normal", exact=True)).to_have_attribute(
             "aria-pressed", "true"
         )
-        post(request_picture, {}, token)
+        post(request_picture, {"description": "Blue shadows below the arch."}, token)
         page.locator(".making-row").wait_for()
         expect(page.locator(".waiting-count")).to_have_text("4 waiting")
         expect(tablets[0].get_by_test_id("turn-banner")).to_contain_text("Your turn")
         page.evaluate("window.scrollTo(0, 0)")
         out.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=out / "parent-window.png")
-        page.screenshot(path=out / "parent-full.png", full_page=True)
-        tablets[0].screenshot(path=out / "child.png")
-        return busy_evidence(page, out)
+        if "picture-box" in events:
+            page.locator(".making-row").scroll_into_view_if_needed()
+            page.screenshot(path=out / "tray-with-description.png")
+            page.evaluate("window.scrollTo(0, 0)")
+        else:
+            page.screenshot(path=out / "parent-window.png")
+            page.screenshot(path=out / "parent-full.png", full_page=True)
+            tablets[0].screenshot(path=out / "child.png")
+            return busy_evidence(page, out)
 
     if "device-open" in events:
         page.get_by_role("region", name="Suggested question").wait_for(timeout=45_000)
+    dialog_box = None
     snapshots = {"initial": measure()}
     for event in events:
-        if event.startswith("idea-"):
+        if event == "busy":
+            continue
+        if event == "picture-box":
+            page.get_by_test_id("picture-now").click()
+            dialog = page.get_by_role("dialog", name="What should this picture show?")
+            expect(dialog).to_contain_text("friendly children's storybook illustration")
+            expect(dialog).to_be_in_viewport(ratio=1)
+            dialog_box = dialog.bounding_box()
+            out.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=out / "new-picture-box.png")
+        elif event.startswith("idea-"):
             count = int(event.split("-")[1])
             if count == 1:
                 response = page.request.put(
@@ -205,6 +224,7 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
             page.evaluate("window.scrollTo(0, 0)")
         elif event == "making":
             page.get_by_test_id("picture-now").click()
+            page.get_by_role("button", name="Make the picture").click()
             page.locator('[data-testid^="making-job-"]').first.wait_for()
             page.evaluate("window.scrollTo(0, 0)")
         elif event == "ready":
@@ -245,6 +265,8 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
     passed = all(boxes == snapshots["initial"] for boxes in snapshots.values())
     out.mkdir(parents=True, exist_ok=True)
     evidence = {"viewport": page.viewport_size, "passed": passed, "positions": snapshots}
+    if dialog_box:
+        evidence["picture_box"] = dialog_box
     (out / "layout.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     return passed
 

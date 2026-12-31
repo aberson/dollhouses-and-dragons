@@ -135,8 +135,10 @@ it("refreshes the parent transcript when a speech message arrives", async () => 
 describe("Pictures on the Play page", () => {
   it("asks for a picture with Picture now and shows that it is being made", async () => {
     let current = view();
+    current.state.scene = { title: "Rivlen", detail: "A silver stair" };
     const calls = fakeServer(
       routes({
+        "GET /api/settings": () => json(200, settings()),
         "GET /api/sessions/current": () => json(200, current),
         "POST /api/sessions/session-001/images/request": () => {
           current = view([], null, ["job-10"]);
@@ -148,11 +150,25 @@ describe("Pictures on the Play page", () => {
     render(<ParentApp />);
     expect((await screen.findByTestId("no-pending-pictures")).textContent).toContain("Nothing is waiting");
     await user.click(screen.getByTestId("picture-now"));
+    const path = "/api/sessions/session-001/images/request";
+    const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "What should this picture show?" });
+    expect(field().value).toBe("Rivlen A silver stair");
+    await screen.findByText(/Soft watercolor/);
+    await user.type(field(), "{Enter}");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByTestId("picture-now"));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(callsTo(calls, "POST", path)).toHaveLength(0);
+    await user.click(screen.getByTestId("picture-now"));
+    await user.click(screen.getByRole("button", { name: "Make the picture" }));
     expect((await screen.findByTestId("pictures-in-progress")).textContent).toBe(
       "Making 1 picture...",
     );
     const posted = callsTo(calls, "POST", "/api/sessions/session-001/images/request");
-    expect(posted).toHaveLength(1);
+    expect(posted.map(call => call.body)).toEqual([{}]);
     expect(posted[0]!.headers.get(TOKEN_HEADER)).toBe(TOKEN);
   });
 
@@ -185,6 +201,7 @@ describe("Pictures on the Play page", () => {
     render(<ParentApp />);
     const button = await screen.findByRole<HTMLButtonElement>("button", { name: "+ New picture" });
     await userEvent.click(button);
+    await userEvent.click(screen.getByRole("button", { name: "Make the picture" }));
     expect(button.disabled).toBe(true);
     await userEvent.click(button);
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/images/request"))).toHaveLength(1);
@@ -251,16 +268,43 @@ describe("Pictures on the Play page", () => {
     expect(screen.queryByRole("button", { name: "Make a picture of this" })).toBeNull();
   });
 
+  it("keeps a refused description for retry and shows it on both tray rows", async () => {
+    const current = view();
+    const description = "Blue mist around Nuvrel";
+    const path = "/api/sessions/session-001/images/request";
+    const calls = fakeServer(routes({
+      "GET /api/sessions/current": () => json(200, current),
+      ["POST " + path]: () => apiError(422, "out_of_range", {}, "Shorten the description"),
+    }));
+    render(<ParentApp />);
+    await userEvent.click(await screen.findByRole("button", { name: "Make a picture of this" }));
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "What should this picture show?" });
+    await userEvent.clear(field);
+    await userEvent.type(field, description);
+    await userEvent.click(screen.getByRole("button", { name: "Make the picture" }));
+    await screen.findByText("Shorten the description");
+    expect(field.value).toBe(description);
+    expect(callsTo(calls, "POST", path).map(call => call.body)).toEqual([{ description }]);
+    current.state.pending_images = [{ ...scene(IMG_A), description }];
+    current.state.jobs = [{ purpose: "scene", job_id: "job-2", seat: null, title: "Nuvrel",
+      origin: "parent", requested_at: "2026-01-01T00:00:00Z", description: "Amber mist" }];
+    ready();
+    envelope("session.state", { version: ++current.state.version });
+    expect((await screen.findByTitle(description)).textContent).toBe(description);
+    expect(screen.getByTitle("Amber mist").textContent).toBe("Amber mist");
+  });
+
   it("explains a full queue", async () => {
     fakeServer(
       routes({
         "GET /api/sessions/current": () => json(200, view([], null, ["job-1", "job-2"])),
-        "POST /api/sessions/session-001/images/request": () => apiError(409, "image_queue_full"),
+        "POST /api/sessions/session-001/images/request": () => apiError(409, "image_queue_full", {}, "Two pictures are already being made."),
       }),
     );
     const user = userEvent.setup();
     render(<ParentApp />);
     await user.click(await screen.findByTestId("picture-now"));
+    await user.click(screen.getByRole("button", { name: "Make the picture" }));
     expect((await screen.findByTestId("picture-request-error")).textContent).toContain(
       "already being made",
     );

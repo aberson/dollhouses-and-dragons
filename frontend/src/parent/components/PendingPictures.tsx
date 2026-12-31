@@ -5,7 +5,7 @@
 // Every picture is fetched through the shared request wrapper and shown from an object URL that
 // is released when it is no longer shown (useObjectUrl).
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 
 import { ApiError, sessionImagePath } from "../../shared/api";
@@ -13,10 +13,7 @@ import type { ApiClient } from "../../shared/api";
 import type { ImageRequestResponse, PendingImage, PictureJob, VersionResponse } from "../../shared/types";
 import { useObjectUrl } from "../../shared/useObjectUrl";
 
-const REQUEST_ERRORS: Record<string, string> = {
-  image_queue_full: "Several pictures are already being made. Wait for one to arrive.",
-  session_not_playing: "Pictures can be made once the game has started.",
-};
+import type { SettingsSnapshot } from "./SettingsPanel";
 
 const DECISION_ERRORS: Record<string, string> = {
   image_not_pending: "That picture was already decided.",
@@ -109,6 +106,7 @@ function PendingCard(props: PendingCardProps): JSX.Element {
       />
       <div><small>New picture{picture.origin === "timer" && " (made by the timer)"}</small>
       <strong>{picture.purpose === "avatar" ? "Avatar: " : ""}{picture.title}</strong>
+      {picture.description && <small className="picture-detail" title={picture.description}>{picture.description}</small>}
       {picture.requested_at && <small className="request-age"><Elapsed since={picture.requested_at} /></small>}
       <div className="acts">
         <button
@@ -156,7 +154,7 @@ export function PendingPictures(props: PendingPicturesProps): JSX.Element {
     <div data-testid="pending-pictures">
       {props.jobs.map(job => (
         <div className="tray-item making-row" key={job.job_id} data-testid={`making-${job.job_id}`}>
-          <small>Picture being made</small><strong>{job.purpose === "avatar" ? "avatar: " : ""}{job.title}</strong> <span><Elapsed since={job.requested_at} /> so far · usually about a minute{job.origin === "timer" && " · made by the timer"}</span>
+          <small>Picture being made</small><strong>{job.purpose === "avatar" ? "avatar: " : ""}{job.title}</strong>{job.description && <small className="picture-detail" title={job.description}>{job.description}</small>} <span><Elapsed since={job.requested_at} /> so far · usually about a minute{job.origin === "timer" && " · made by the timer"}</span>
         </div>
       ))}
       {openJobs > props.jobs.length && (
@@ -186,37 +184,94 @@ export function PendingPictures(props: PendingPicturesProps): JSX.Element {
   );
 }
 
-export function NewPicture({ api, sessionId, onChanged, offerScene = false }: Pick<PendingPicturesProps, "api" | "sessionId" | "onChanged"> & { offerScene?: boolean }): JSX.Element {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+interface NewPictureProps {
+  api: ApiClient;
+  sessionId: string;
+  onChanged: () => void;
+  scene: { title: string; detail: string };
+  offerScene: boolean;
+}
 
-  async function pictureNow(): Promise<void> {
+export function NewPicture({ api, sessionId, onChanged, scene, offerScene }: NewPictureProps): JSX.Element {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [initial, setInitial] = useState("");
+  const [draft, setDraft] = useState("");
+  const [style, setStyle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  const count = Array.from(draft).length;
+
+  useEffect(() => {
+    if (!anchor) return;
+    const controller = new AbortController();
+    api.get<SettingsSnapshot>("/api/settings", { signal: controller.signal })
+      .then(snapshot => { if (!controller.signal.aborted) setStyle(snapshot.values.picture_style || snapshot.picture_style_default); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [api, anchor]);
+
+  useLayoutEffect(() => {
+    const panel = box.current;
+    if (!anchor || !panel) return;
+    function position() {
+      if (!anchor || !panel) return;
+      const rect = anchor.getBoundingClientRect();
+      panel.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - panel.offsetWidth - 8)) + "px";
+      panel.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - panel.offsetHeight - 8)) + "px";
+    }
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [anchor, style, error]);
+
+  function open(button: HTMLButtonElement) {
+    const text = [scene.title, scene.detail].join(" ").replace(/\s+/g, " ").trim();
+    setInitial(text);
+    setDraft(text);
+    setStyle("");
+    setError("");
+    setAnchor(button);
+  }
+
+  function close() {
+    setAnchor(null);
+    anchor?.focus();
+  }
+
+  async function pictureNow() {
     setBusy(true);
-    setError(null);
+    setError("");
     try {
-      await api.post<ImageRequestResponse>(`/api/sessions/${sessionId}/images/request`, {});
+      await api.post<ImageRequestResponse>(`/api/sessions/${sessionId}/images/request`,
+        draft === initial ? {} : { description: draft });
+      close();
       onChanged();
     } catch (err) {
-      setError(message(err, REQUEST_ERRORS, "could not ask for a picture"));
+      setError(err instanceof Error ? err.message : "Could not ask for a picture.");
     } finally {
       setBusy(false);
     }
   }
 
   return <>
-      {offerScene && <button disabled={busy} onClick={() => void pictureNow()}>Make a picture of this</button>}
-      <button
-        type="button"
-        data-testid="picture-now"
-        disabled={busy}
-        onClick={() => void pictureNow()}
-      >
-        + New picture
-      </button>{" "}
-      {error !== null && (
-        <p role="alert" data-testid="picture-request-error" style={{ color: "#c0392b" }}>
-          {error}
-        </p>
-      )}
+    {offerScene && <button disabled={busy} onClick={e => open(e.currentTarget)}>Make a picture of this</button>}
+    <button type="button" data-testid="picture-now" disabled={busy} onClick={e => open(e.currentTarget)}>+ New picture</button>
+    {anchor && <div ref={box} className="picture-box" role="dialog" aria-labelledby="picture-heading"
+      onKeyDown={e => { if (e.key === "Escape" && !busy) close(); }}>
+      <h3 id="picture-heading">What should this picture show?</h3>
+      <textarea autoFocus aria-labelledby="picture-heading" rows={3} value={draft} disabled={busy}
+        onChange={e => setDraft(e.target.value)} />
+      <small className="picture-count">{count} / 400</small>
+      <p><small>Your picture style{style && <> ({style})</>} and enabled rules from Settings apply.</small></p>
+      {error && <p role="alert" data-testid="picture-request-error">{error}</p>}
+      <button type="button" className="primary" disabled={busy}
+        onClick={() => void pictureNow()}>Make the picture</button>{" "}
+      <button type="button" disabled={busy} onClick={close}>Cancel</button>
+    </div>}
   </>;
 }
