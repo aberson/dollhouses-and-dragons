@@ -102,8 +102,8 @@ function PendingCard(props: PendingCardProps): JSX.Element {
       style={{ border: "1px solid #ccc", borderRadius: 8, padding: 8, marginBottom: 8 }}
     >
       <strong>{picture.purpose === "avatar" ? "Avatar: " : ""}{picture.title}</strong>
-      {picture.requested_at && <> ? <Elapsed since={picture.requested_at} /></>}
-      {picture.origin === "timer" && <span> ? made by the timer</span>}
+      {picture.requested_at && <> &middot; <Elapsed since={picture.requested_at} /></>}
+      {picture.origin === "timer" && <span> &middot; made by the timer</span>}
       <Picture
         api={api}
         path={sessionImagePath(campaignId, sessionId, id)}
@@ -159,8 +159,8 @@ export function PendingPictures(props: PendingPicturesProps): JSX.Element {
       <h2 style={{ fontSize: 20, marginTop: 0 }}>Pictures</h2>
       {props.jobs.map(job => (
         <p key={job.job_id} data-testid={`making-${job.job_id}`}>
-          Making {job.purpose === "avatar" ? "avatar: " : ""}{job.title} ? <Elapsed since={job.requested_at} />
-          {job.origin === "timer" && " ? made by the timer"}
+          Making {job.purpose === "avatar" ? "avatar: " : ""}{job.title} &middot; <Elapsed since={job.requested_at} />
+          {job.origin === "timer" && " \u00b7 made by the timer"}
         </p>
       ))}
       {openJobs > 0 && (

@@ -547,7 +547,7 @@ describe("Play page", () => {
       render(<ParentApp />);
       const now = within(await screen.findByRole("region", { name: "Now" }));
       expect(await now.findByText("Picture is still Zulven")).toBeTruthy();
-      expect(now.getByText("Mavora")).toBeTruthy();
+      expect(now.getByText("Mavora", { selector: "strong" })).toBeTruthy();
       expect(now.getByText("Cross the water")).toBeTruthy();
       expect(now.getByText("Down Captain Pebble")).toBeTruthy();
       expect(now.queryByText("Up Captain Pebble")).toBeNull();
@@ -558,7 +558,9 @@ describe("Play page", () => {
       expect(first.getByText("Which way?")).toBeTruthy();
       expect(first.getByText("Down").dataset.picked).toBe("true");
       expect(first.getByText("Up").dataset.picked).toBe("false");
-      expect(first.getByText("Your turn!")).toBeTruthy();
+      expect(first.getByText("Mavora")).toBeTruthy();
+      expect(second.getByText("Mavora")).toBeTruthy();
+      expect(first.getByText("Your turn")).toBeTruthy();
       expect(second.queryByText("Which way?")).toBeNull();
       expect(second.getByText("Captain Pebble's turn")).toBeTruthy();
       expect(now.getByRole("heading", { name: "Turn" }).parentElement?.textContent).toBe("TurnCaptain Pebble");

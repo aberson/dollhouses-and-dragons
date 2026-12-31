@@ -168,7 +168,7 @@ describe("Pictures on the Play page", () => {
       fakeServer(routes({ "GET /api/sessions/current": () => json(200, current) }));
       render(<ParentApp />);
       const row = await screen.findByTestId("making-job-3");
-      expect(row.textContent).toContain("Making Rivlen ? 1:02 ? made by the timer");
+      expect(row.textContent).toContain("Making Rivlen \u00b7 1:02 \u00b7 made by the timer");
       clock.mockReturnValue(start + 63000);
       await waitFor(() => expect(row.textContent).toContain("1:03"), { timeout: 2500 });
     } finally {

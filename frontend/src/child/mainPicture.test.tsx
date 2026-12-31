@@ -88,7 +88,7 @@ describe("MainPicture", () => {
     const fetched = callsTo(calls, "GET", URL_A);
     expect(fetched).toHaveLength(1);
     expect(fetched[0]!.headers.get(TOKEN_HEADER)).toBe(CHILD_TOKEN);
-    expect(screen.queryByTestId("scene-title")).toBeNull();
+    expect(screen.getByTestId("scene-title").textContent).toBe("Moss Meadow");
   });
 
   it("swaps to a newly approved picture and releases the old object URL", async () => {

@@ -314,5 +314,5 @@ export interface ChildView {
   scene_title: string;
   main_image_url: string | null;
   action_set: ChildActionSet | null;
-  turn: { current_name: string; mine: boolean } | null;
+  turn: { current_name: string; mine: boolean; party_seat?: string } | null;
 }

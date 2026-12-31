@@ -45,7 +45,7 @@ export function DevicePopover({ api, seat, label, connected, open, toggle, refre
     {open && <section className="play-pop" role="dialog" aria-label={label + " tablet"}>
       <h2>{label}</h2><p>{connected ? "Connected" : "Not connected"}</p>
       {code && !connected && (remaining > 0
-        ? <p>Code <strong>{code.code}</strong> ? {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")} left</p>
+        ? <p>Code <strong>{code.code}</strong> &middot; {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")} left</p>
         : <p>Code expired</p>)}
       <button disabled={busy} onClick={() => void issue()}>New code</button>
       <button onClick={toggle}>Close</button>

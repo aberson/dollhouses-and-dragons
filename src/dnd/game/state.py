@@ -216,7 +216,10 @@ def current_turn(state: GameState, seat: str | None = None) -> dict[str, Any] | 
     if actor["kind"] == "seat":
         player = _find_player(state, name)
         name = player["name"] if player and player.get("name") else "Someone"
-    return {"current_name": name, "mine": actor["kind"] == "seat" and actor["id"] == seat}
+    result = {"current_name": name, "mine": actor["kind"] == "seat" and actor["id"] == seat}
+    if seat == "party" and actor["kind"] == "seat":
+        result["party_seat"] = actor["id"]
+    return result
 
 
 def _encounter_started(state: GameState, event: Event) -> None:

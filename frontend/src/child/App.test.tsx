@@ -1,11 +1,12 @@
 // The child screen driven like a user: the real ChildApp with its real request wrapper and
 // WebSocket client; fetch is a fake server and WebSocket a fake socket.
 
+import { StrictMode } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CHILD_TOKEN_STORAGE_KEY, TOKEN_HEADER, TOKEN_STORAGE_KEY } from "../shared/api";
+import { ApiClient, CHILD_TOKEN_STORAGE_KEY, TOKEN_HEADER, TOKEN_STORAGE_KEY } from "../shared/api";
 import { installFakeWebSocket } from "../shared/fakeSocket.testutil";
 import type { FakeSocket } from "../shared/fakeSocket.testutil";
 import {
@@ -21,6 +22,7 @@ import { MAX_BACKOFF_MS } from "../shared/wsClient";
 import ChildApp from "./App";
 import { installFakeSpeech } from "./fakeSpeech.testutil";
 import type { FakeSpeech } from "./fakeSpeech.testutil";
+import { TurnBanner } from "./components/TurnBanner";
 import { initials } from "./components/SeatHeader";
 import { _resetTtsStateForTests } from "./tts";
 
@@ -181,8 +183,71 @@ describe("ChildApp", () => {
       })) });
       render(<ChildApp />);
       expect(await screen.findByText(expected)).toBeTruthy();
+      expect(speech.spoken()).toEqual(mine ? ["Your turn"] : []);
     },
   );
+
+  it("announces each own turn once and keeps the quiet banner seat-scoped", async () => {
+    const urls = fakeObjectUrls();
+    try {
+      window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+      const path = "/api/files/rilvor/session-001/img-aaaaaaaaaaaa.jpg";
+      const view = childView({ me: { seat: "p1", name: "Velmip", avatar_url: path },
+        turn: { current_name: "Velmip", mine: true } });
+      const calls = fakeServer({ "GET /api/child/view": () => json(200, view), ["GET " + path]: () => picture() });
+      render(<ChildApp />);
+      await waitFor(() => expect(screen.getByTestId("turn-avatar").getAttribute("src")).toMatch(/^blob:/));
+      expect(screen.getByTestId("turn-banner").dataset.mine).toBe("true");
+      expect(screen.getByTestId("turn-banner").style.background).toBe("rgb(123, 94, 167)");
+      expect(speech.spoken()).toEqual(["Your turn"]);
+      act(() => { sockets[0]!.triggerOpen(); sockets[0]!.triggerMessage({ type: "ready" }); });
+      await waitFor(() => expect(callsTo(calls, "GET", "/api/child/view")).toHaveLength(2));
+      expect(speech.spoken()).toEqual(["Your turn"]);
+      view.turn = { current_name: "Rilvor", mine: false };
+      act(() => sockets[0]!.triggerMessage(signal(4)));
+      await screen.findByText("Rilvor's turn");
+      expect(screen.getByTestId("turn-banner").dataset.mine).toBe("false");
+      expect(screen.getByTestId("turn-banner").style.background).toBe("rgb(247, 243, 250)");
+      expect(screen.getByTestId("turn-seat-icon")).toBeTruthy();
+      expect(screen.queryByTestId("turn-avatar")).toBeNull();
+      expect(speech.spoken()).toEqual(["Your turn"]);
+      view.turn = { current_name: "Velmip", mine: true };
+      act(() => sockets[0]!.triggerMessage(signal(5)));
+      await waitFor(() => expect(speech.spoken()).toEqual(["Your turn", "Your turn"]));
+    } finally {
+      cleanup();
+      urls.restore();
+    }
+  });
+
+  it("keeps the parent mirror silent and announces once under strict effects", () => {
+    const view = childView({ turn: { current_name: "Rilvor", mine: true } });
+    const api = new ApiClient();
+    const mirror = render(<StrictMode><TurnBanner api={api} view={view} mirror /></StrictMode>);
+    expect(speech.spoken()).toEqual([]);
+    mirror.unmount();
+    render(<StrictMode><TurnBanner api={api} view={view} /></StrictMode>);
+    expect(speech.spoken()).toEqual(["Your turn"]);
+  });
+
+  it("uses the acting party seat for the banner when names are shared", async () => {
+    const urls = fakeObjectUrls();
+    try {
+      window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
+      const path = "/api/files/rilvor/session-001/img-bbbbbbbbbbbb.jpg";
+      const view = childView({ view_mode: "party", me: null, party: [
+        { seat: "p1", name: "Velmip", avatar_url: null },
+        { seat: "p2", name: "Velmip", avatar_url: path },
+      ], turn: { mine: false, current_name: "Velmip", party_seat: "p2" } });
+      fakeServer({ "GET /api/child/view": () => json(200, view), ["GET " + path]: () => picture() });
+      render(<ChildApp />);
+      await waitFor(() => expect(screen.getByTestId("turn-avatar").getAttribute("src")).toMatch(/^blob:/));
+      expect(speech.spoken()).toEqual([]);
+    } finally {
+      cleanup();
+      urls.restore();
+    }
+  });
 
   it("a party screen shows every seat", async () => {
     window.sessionStorage.setItem(CHILD_TOKEN_STORAGE_KEY, CHILD_TOKEN);
@@ -277,8 +342,8 @@ describe("ChildApp", () => {
       sockets[0]!.triggerMessage({ type: "ready" });
     });
     await waitFor(() => expect(callsTo(calls, "GET", "/api/child/view")).toHaveLength(2));
-    // The approved picture replaces the title once it has loaded (child/mainPicture.test.tsx).
-    await waitFor(() => expect(screen.queryByTestId("scene-title")).toBeNull());
+    await screen.findByTestId("main-picture");
+    expect(screen.getByTestId("scene-title").textContent).toBe("Mossy Glade");
     expect(screen.getByTestId("main-picture").getAttribute("src")).toBe("blob:fake-1");
     cleanup();
     urls.restore();

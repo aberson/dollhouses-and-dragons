@@ -154,7 +154,7 @@ function ChildScreen(props: ChildScreenProps): JSX.Element {
       ) : (
         view.me !== null && <SeatHeader api={api} seat={view.me} />
       )}
-      {view.turn && <TurnBanner turn={view.turn} />}
+      <TurnBanner api={api} view={view} />
       {error !== null && (
         <p role="status" style={{ fontSize: 22, textAlign: "center" }}>
           {error}

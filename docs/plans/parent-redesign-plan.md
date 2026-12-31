@@ -350,13 +350,15 @@ non-zero when a watched element moved.
 - **Depends on:** 19, 21
 
 ### Step 32: The child screen names the scene and the turn
+- **Amendment:** Only a shared screen receives the acting player's seat identifier in its turn field, so it can select the correct approved avatar even when names coincide.
 - **Problem:** After a new scene the children see the old picture and no title, and the turn banner is plain text a pre-reader cannot tell apart (PR6, F10).
 - **Type:** code
+- **Status:** DONE (2026-12-31)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `frontend/src/child/App.tsx`, `frontend/src/child/components/MainPicture.tsx`, `frontend/src/child/components/TurnBanner.tsx`, `frontend/src/child/tts.ts`, `frontend/src/child/App.test.tsx`, `frontend/src/parent/play/ChildMirror.tsx`
-- **Produces:** the scene title is shown with the picture as well as without one; "your turn" is a coloured banner with the child's avatar and is read aloud once when the turn becomes theirs; another player's turn shows that player's avatar and name in a quieter style. The parent's mirrors match.
-- **Done when:** vitest: a child view with a main picture and a scene title renders both; a view whose `turn` is the device's own seat renders the highlighted banner with the avatar and calls the read-aloud function once, and not again on a re-render with the same turn; another seat's turn renders the quiet banner; nothing in the banner uses colours or words outside the existing friendly set (no red, no warning words).
+- **Produces:** the scene title is shown with the picture as well as without one; "your turn" is a coloured banner with the child's avatar and is read aloud once when the turn becomes theirs; another player's turn shows the approved turn name and a generic seat icon on a single-seat device. A party device uses the avatar for the acting seat from its existing party view. The parent's mirrors match.
+- **Done when:** vitest: a child view with a main picture and a scene title renders both; a view whose `turn` is the device's own seat renders the highlighted banner with the avatar and calls the read-aloud function once, and not again on a re-render with the same turn; another seat's turn renders the quiet banner with a generic icon on a single-seat device and the matching approved avatar on a shared device; nothing in the banner uses colours or words outside the existing friendly set (no red, no warning words).
 - **Depends on:** 21
 
 ### Phase 2b: after the play test

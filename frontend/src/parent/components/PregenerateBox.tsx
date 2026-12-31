@@ -45,8 +45,8 @@ export function PregenerateBox({ api, campaignId, sessionId, pending, onChanged 
     {pending.filter((p) => p.purpose === "shelf").map((p) => <div key={p.image_id}>
       <Picture api={api} path={sessionImagePath(campaignId, sessionId, p.image_id)}
         alt={p.title ?? "Pending shelf picture"} testId={`shelf-pending-${p.image_id}`} />
-      <p>{p.title}{p.requested_at && <> ? <Elapsed since={p.requested_at} /></>}
-        {p.origin === "timer" && " ? made by the timer"}</p>
+      <p>{p.title}{p.requested_at && <> &middot; <Elapsed since={p.requested_at} /></>}
+        {p.origin === "timer" && " \u00b7 made by the timer"}</p>
       <button disabled={busy} onClick={() => void run(`/${p.image_id}/approve`)}>Approve {p.title} for shelf</button>
       <button disabled={busy} onClick={() => void run(`/${p.image_id}/reject`)}>Reject {p.title}</button>
     </div>)}

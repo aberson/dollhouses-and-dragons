@@ -61,7 +61,10 @@ def test_unnamed_turn_uses_neutral_name_for_children_and_suggestions(client, par
     for seat in seats:
         headers = {"X-Dnd-Token": pair_child(client.app, client, seat)}
         view = client.get("/api/child/view", headers=headers).json()
-        assert view["turn"] == {"current_name": "Someone", "mine": seat == "p2"}
+        expected = {"current_name": "Someone", "mine": seat == "p2"}
+        if party:
+            expected["party_seat"] = "p2"
+        assert view["turn"] == expected
     assert prompt_turn(client, base) == "Someone"
 
 
@@ -272,11 +275,14 @@ def test_party_turn_and_enemy_removal(client):
     assert state() == {"order": order[1:], "index": 0}
     party_view = client.get("/api/child/view", headers=party).json()
     assert [p["name"] for p in party_view["party"]] == ["Vemlin", "Nuvrel"]
-    assert party_view["turn"] == {"current_name": "Vemlin", "mine": False}
+    assert party_view["turn"] == {"current_name": "Vemlin", "mine": False, "party_seat": "p1"}
     for _ in range(2):
         client.post(path, json={"op": "next"}).raise_for_status()
     remove("Zimblet")
-    assert client.get("/api/child/view", headers=party).json()["turn"]["current_name"] == "Pemvor"
+    assert client.get("/api/child/view", headers=party).json()["turn"] == {
+        "current_name": "Pemvor",
+        "mine": False,
+    }
     remove("Pemvor")
     assert state() == {"order": ORDER[:2], "index": 0}
     client.post(path, json={"op": "end"}).raise_for_status()

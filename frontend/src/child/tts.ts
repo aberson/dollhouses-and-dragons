@@ -4,8 +4,8 @@
 // Three things this thin wrapper around window.speechSynthesis takes care of:
 //
 //   1. Gesture unlock. Mobile Safari silently ignores speechSynthesis.speak outside a user
-//      gesture. Every caller here speaks from a tap, and the first speak() inside a gesture
-//      unlocks the engine for the rest of the page's life; `isUnlocked` reports it (best effort).
+//      gesture. Tapping a choice reader can unlock the engine for later turn announcements.
+//      `isUnlocked` reports whether a call was accepted (best effort).
 //
 //   2. The voice list arrives late. Some engines return an empty getVoices() at first and send
 //      the real list with a `voiceschanged` event, so a one-time listener keeps a cached copy and
