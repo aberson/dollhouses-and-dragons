@@ -1,0 +1,134 @@
+"""Demo server for usability walk-throughs: the real app with canned AI replies.
+
+Usage (PowerShell or Git Bash, from the repository root):
+
+    uv run python docs/parent-redesign/harness/serve_demo.py --port 8441 --data <scratch folder>
+
+What is real: every route, page, WebSocket, approval gate, storage and auth path.
+What is canned: text suggestions (a rotating set of invented, gentle suggestions), the session
+summary, and pictures (the built-in fake picture maker). The microphone is off; feed speech with
+POST /api/sessions/{sid}/transcript/replay {campaign_id, text} (parent token, loopback only).
+A picture takes PICTURE_DELAY seconds, so the waiting state can be seen (default 8; the real
+tool takes about 50).
+
+Nothing here touches the real ``data`` folder: --data is required.
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import os
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+
+PLAY_BATCHES: list[list[dict[str, Any]]] = [
+    [
+        {"kind": "scene", "title": "The Jellybean Bridge", "detail": "A wobbly bridge made of giant jellybeans crosses a fizzy lemonade river.", "choices": None, "seat": None},
+        {"kind": "npc", "title": "Bramble the Snail", "detail": "A very slow, very polite snail who guards the bridge and loves riddles.", "choices": None, "seat": None},
+        {"kind": "action_set", "title": "How do you cross the bridge?", "detail": "The bridge wobbles when anyone steps on it.", "choices": ["Tiptoe across", "Bounce across", "Ask the snail"], "seat": None},
+        {"kind": "activity", "title": "Answer the snail's riddle", "detail": "Bramble asks: what has a shell and carries its house?", "choices": None, "seat": None},
+    ],
+    [
+        {"kind": "enemy", "title": "Grumble the Sock Goblin", "detail": "A silly goblin who steals left socks and giggles when tickled.", "choices": None, "seat": None},
+        {"kind": "action_set", "title": "The goblin has your sock! What now?", "detail": "Grumble waves the sock and dances.", "choices": ["Tickle him", "Offer a trade", "Sing a song", "Sneak behind"], "seat": None},
+        {"kind": "scene", "title": "The Pillow Fort Castle", "detail": "Towers of pillows with a blanket drawbridge and a moat of marbles.", "choices": None, "seat": None},
+        {"kind": "activity", "title": "Build a sock catapult", "detail": "Use spoons and rubber bands to launch socks over the wall.", "choices": None, "seat": None},
+    ],
+    [
+        {"kind": "npc", "title": "Queen Marmalade", "detail": "A cat in a paper crown who rules the pillow fort and wants a nap.", "choices": None, "seat": None},
+        {"kind": "action_set", "title": "The queen is sleepy. What do you do?", "detail": "She yawns on her throne.", "choices": ["Sing a lullaby", "Bring her milk"], "seat": None},
+        {"kind": "scene", "title": "The Glow-worm Cave", "detail": "A cave lit by friendly glow-worms that hum little tunes.", "choices": None, "seat": None},
+        {"kind": "activity", "title": "Follow the humming", "detail": "The glow-worms hum louder near the hidden door.", "choices": None, "seat": None},
+    ],
+]
+CHARACTER_NAMES = [
+    ("Pip the Brave Mouse", "A tiny mouse with a thimble helmet and a toothpick sword."),
+    ("Luna Sparklehoof", "A small unicorn who leaves glitter footprints."),
+    ("Sir Wobble", "A knight made of jelly who never falls over for long."),
+    ("Captain Fizz", "A pirate otter with a lemonade bottle telescope."),
+]
+
+
+class DemoTextProvider:
+    """Canned replies shaped like the real ones. Thread-safe; ignores the model name."""
+
+    def __init__(self, delay: float) -> None:
+        self._delay = delay
+        self._batches = itertools.cycle(PLAY_BATCHES)
+        self._lock = threading.Lock()
+
+    def generate(
+        self, prompt: str, model: str, cancel: threading.Event, schema: dict[str, Any] | None = None
+    ) -> str:
+        cancel.wait(self._delay)
+        if prompt.startswith("Summarize the adventure"):
+            return (
+                "The heroes crossed the Jellybean Bridge, answered Bramble the Snail's riddle and "
+                "got a sock back from Grumble the Sock Goblin by tickling him. Queen Marmalade "
+                "invited them to the Pillow Fort Castle for next time."
+            )
+        if "Allowed kinds for this session: character." in prompt:
+            rows = [
+                {"kind": "character", "title": name, "detail": detail, "choices": None, "seat": f"p{i + 1}"}
+                for i, (name, detail) in enumerate(CHARACTER_NAMES)
+            ]
+            return json.dumps({"suggestions": rows})
+        with self._lock:
+            batch = next(self._batches)
+        return json.dumps({"suggestions": batch})
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--data", type=Path, required=True, help="scratch data folder")
+    parser.add_argument("--text-delay", type=float, default=2.0)
+    parser.add_argument("--picture-delay", type=float, default=8.0)
+    args = parser.parse_args()
+    args.data.mkdir(parents=True, exist_ok=True)
+    os.environ["DND_DATA_DIR"] = str(args.data.resolve())
+    os.environ["DND_IMAGE_PROVIDER"] = "fake"
+    os.environ["DND_DISABLE_AUDIO"] = "1"
+
+    from dnd.app import create_app, default_image_provider
+    from dnd.config import WS_MAX_SIZE_BYTES, load_settings
+    from dnd.db import db_path, init_db
+
+    settings = replace(load_settings(), host="127.0.0.1", port=args.port)
+    init_db(db_path(settings.data_dir))
+    inner = default_image_provider(settings)
+
+    class SlowImages:
+        """The fake picture maker, slowed so the waiting state is visible."""
+
+        def __getattr__(self, name: str) -> Any:
+            attr = getattr(inner, name)
+            if name != "generate" or not callable(attr):
+                return attr
+
+            def slow(prompt: str, job_dir: Path, cancel: threading.Event) -> Path:
+                cancel.wait(args.picture_delay)
+                return attr(prompt, job_dir, cancel)
+
+            return slow
+
+    text = DemoTextProvider(args.text_delay)
+    app = create_app(
+        settings,
+        bind_host="127.0.0.1",
+        image_provider=SlowImages(),  # type: ignore[arg-type]
+        text_providers={"claude": text, "codex": text},  # type: ignore[dict-item]
+    )
+    uvicorn.run(app, host="127.0.0.1", port=args.port, workers=1, proxy_headers=False,
+                ws_max_size=WS_MAX_SIZE_BYTES)
+
+
+if __name__ == "__main__":
+    main()

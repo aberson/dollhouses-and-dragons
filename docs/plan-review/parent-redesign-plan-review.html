@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plan review: parent interface redesign (Phase 2)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#1c2330; --mute:#5b6677; --line:#d9dee6; --bg:#fbfcfd; --red:#b3261e; --amber:#9a5b00; --blue:#1f5fa8; --green:#1d6b3a; }
+  body { font: 16px/1.55 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); max-width: 980px; margin: 32px auto; padding: 0 20px 60px; }
+  h1 { font-size: 26px; margin-bottom: 4px; }
+  h2 { font-size: 20px; margin-top: 36px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+  h3 { font-size: 16px; margin: 22px 0 6px; }
+  p.sub { color: var(--mute); margin-top: 0; }
+  code { font: 13.5px Consolas, monospace; background: #eef1f5; padding: 1px 4px; border-radius: 3px; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--line); padding: 6px 9px; vertical-align: top; text-align: left; }
+  th { background: #f1f4f8; }
+  .verdict { border: 2px solid var(--red); border-radius: 8px; padding: 12px 16px; background: #fff; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 10px; color: #fff; margin-right: 6px; }
+  .b { background: var(--red); } .s { background: var(--amber); } .m { background: var(--blue); } .n { background: var(--mute); }
+  .item { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; margin: 12px 0; }
+  .item p { margin: 6px 0; }
+  .lean { color: var(--green); }
+  svg text { font: 13px system-ui, "Segoe UI", sans-serif; }
+  @media print { body { margin: 0; } .item { break-inside: avoid; } }
+</style>
+</head>
+<body>
+
+<h1>Plan review: parent interface redesign (Phase 2)</h1>
+<p class="sub">Plan: <code>docs\plans\parent-redesign-plan.md</code> (Steps 15 to 40 and M3).
+Reviewed 2026-12-30 in a fresh window that did not write the plan. Reviewing as: feature plan. Sections 17 to 21 apply.
+The plan-review checklist was used as a guide; nothing in the plan or the code was changed and no tests were run.</p>
+
+<div class="verdict">
+  <strong>Verdict: NEEDS WORK: 1 blocker, 6 items need input.</strong>
+  <p style="margin:6px 0 0">The plan is well grounded: every claim I checked in its "Existing Context" section matches the code. The problems are in a handful of steps where the plan's wording leaves out a rule the code depends on. The blocker is Step 16 (ending a session). The six decisions are listed first, each with a lean.</p>
+</div>
+
+<p class="item"><strong>Update, 30 Dec:</strong> you took all six leans (RV1 to RV6). They and the smaller fixes below are now in the plan. Two steps were split, so the plan was renumbered: old Step 20 is now 20 and 21, old 26 is now 27 and 28, old 21 to 25 are 22 to 26, and old 27 to 40 are 29 to 42. Step numbers in the findings below are the old ones.</p>
+<h2>Decisions for you (set RV, 30 Dec)</h2>
+<p>Location for all six: the plan file above, in the step named. Details are in the findings below.</p>
+<table>
+  <tr><th>Id</th><th>Question</th><th>Lean</th></tr>
+  <tr><td>RV1</td><td>Step 16: what must still be safe if the computer stops between "session ended" and "story written"?</td><td class="lean">Save characters and clean up pictures before the end as today (fast); move only the story after it; finish a missing story at the next start or the next End press.</td></tr>
+  <tr><td>RV2</td><td>Step 27: is "picture timer off" remembered per session, or one switch for all sessions?</td><td class="lean">Per session, so every new session starts with it off even if you switched it on last time.</td></tr>
+  <tr><td>RV3</td><td>Step 28: when does the suggested set refresh itself?</td><td class="lean">On a new scene, a new turn and a finished round. On new talk only when the set is older than about a minute. Never swap it while you are pointing at it or editing it.</td></tr>
+  <tr><td>RV4</td><td>Step 22: does "Take the buttons down" move the turn on?</td><td class="lean">No. Only "This happens" (or a typed outcome) moves the turn.</td></tr>
+  <tr><td>RV5</td><td>Review depth: raise Steps 23, 26 and 34 from the normal review to the deep review?</td><td class="lean">Yes for all three.</td></tr>
+  <tr><td>RV6</td><td>Split the two largest steps (20 and 26) in two each?</td><td class="lean">Yes: Step 20 into frame and top bar, then Now bar and tabs; Step 26 into picture details and tray rows, then the picture strip.</td></tr>
+</table>
+
+<h2>Blockers</h2>
+
+<div class="item">
+  <p><span class="tag b">Blocker</span><strong>Step 16 has no rule for a stop between the end and the summary (RV1).</strong></p>
+  <p>Today the summary, the saved characters and the picture clean-up all run <em>before</em> <code>session_ended</code> is written, under the session lock (<code>src/dnd/game/engine.py:580-581</code>, <code>src/dnd/ai/summarizer.py:78-85</code>). If anything fails, the session is still open and End can be pressed again. A second End on an ended session writes nothing (<code>engine.py:570-572</code>).</p>
+  <p>Step 16 moves the end first. The step says only that "the summary is written afterwards". It does not say where saving characters and removing unapproved pictures go, and it has no test for a stop in the gap. If they move after the end too, a crash or a closed window in that gap loses the saved characters and the story for good, because nothing runs them again.</p>
+  <svg viewBox="0 0 940 150" role="img" aria-label="Order of the end of a session today and in Step 16" style="width:100%;height:auto;margin:6px 0">
+    <text x="0" y="22" font-weight="600">Today</text>
+    <g fill="#eef1f5" stroke="#8a94a3"><rect x="90" y="6" width="150" height="26" rx="4"/><rect x="260" y="6" width="170" height="26" rx="4"/><rect x="450" y="6" width="150" height="26" rx="4"/><rect x="620" y="6" width="150" height="26" rx="4"/></g>
+    <text x="100" y="24">story (slow)</text><text x="270" y="24">characters, clean-up</text><text x="460" y="24">tokens revoked</text><text x="630" y="24">session_ended</text>
+    <text x="90" y="52" fill="#1d6b3a">a stop anywhere here leaves the session open: press End again</text>
+    <text x="0" y="96" font-weight="600">Step 16</text>
+    <g fill="#eef1f5" stroke="#8a94a3"><rect x="90" y="80" width="150" height="26" rx="4"/><rect x="260" y="80" width="150" height="26" rx="4"/><rect x="620" y="80" width="150" height="26" rx="4"/></g>
+    <rect x="430" y="80" width="170" height="26" rx="4" fill="#fde9e7" stroke="#b3261e"/>
+    <text x="100" y="98">tokens revoked</text><text x="270" y="98">session_ended</text><text x="440" y="98">characters, clean-up ?</text><text x="630" y="98">story (slow)</text>
+    <text x="260" y="128" fill="#b3261e">a stop after session_ended: nothing runs the rest again</text>
+  </svg>
+  <p>Three more things follow from the same move and need a line each in the step:</p>
+  <ul>
+    <li><strong>Late story overwrite.</strong> Step 31 adds a one-press "Start Session N". If the next session is created and ended before the earlier story lands, the late story overwrites the newer one (<code>save_story</code> has no session check).</li>
+    <li><strong>"Being written" has no signal.</strong> Step 36 shows the story as "being written" while it is empty. From the second session on, <code>story_so_far</code> already holds the older story, so the page cannot tell old from new. The campaign read needs a field such as "summary pending for session X".</li>
+    <li><strong>Where the failure notice goes.</strong> The step says a failure "shows a notice". Today a failed provider falls back quietly to an event digest (<code>summarizer.py:52-60</code>), and Step 25 clears notices when the session changes.</li>
+  </ul>
+  <p class="lean">Suggested fix: keep characters and clean-up before the end, under the lock, as today. Move only the provider call. On start-up and on a repeat End, finish the summary for any ended session whose checkpoint does not match its last event (the checkpoint file already exists for this). Add tests: stop after <code>session_ended</code>, restart, story and characters are present; a second session ended early is not overwritten.</p>
+</div>
+
+<h2>Significant gaps</h2>
+
+<div class="item">
+  <p><span class="tag s">Gap</span><strong>Step 27: the picture switch is one stored value for all sessions (RV2).</strong></p>
+  <p><code>pictures_paused</code> is stored under a single key; only <code>picture_interval_s</code> is kept per session (<code>src/dnd/settings.py:20-29</code>). The plan's "a new session starts with it true" cannot be done by changing the default alone: once switched on, it stays on for every later session. The step's test uses a fresh database, so it would pass either way. Add a test: switch on in one session, end it, start another, the timer is off.</p>
+</div>
+
+<div class="item">
+  <p><span class="tag s">Gap</span><strong>Step 28: the suggested set would refresh almost constantly, and can change under your finger (RV3).</strong></p>
+  <ul>
+    <li>The transcript changes every few seconds while people talk, so "refresh when the transcript changes, at most once per 20 s" means about three text calls a minute for the whole session, on top of the normal idea calls.</li>
+    <li>M1 measured the first idea at 72 s and later ideas about 16 s apart (<code>docs/runs/m1-observation-2026-12-30.html</code>). M3's check "ready within about 20 s of a scene change" may not be reachable with the real tool. State the target after measuring one call.</li>
+    <li>A set that replaces itself while you read it invites pressing "Show buttons" on choices you did not read. The step covers this only for the "Another" button.</li>
+    <li>The risk table says a finished round triggers a refresh; the step's own list (scene, turn, transcript) does not include it.</li>
+    <li>The suggester runs one provider call at a time (<code>src/dnd/ai/suggester.py:119, 218</code>). The step should say whether the standing set gets its own call slot or waits for the batch call.</li>
+  </ul>
+</div>
+
+<div class="item">
+  <p><span class="tag s">Gap</span><strong>Step 22: taking the buttons down would silently move the turn (RV4).</strong></p>
+  <p><code>decide_resolve</code> advances the turn whenever the set was aimed at the current actor, whatever the outcome (<code>src/dnd/api/play.py:231-237</code>). With the outcome made optional, "Take the buttons down" during a child's turn ends that turn. The step does not say this is wanted, and the usual reason to take buttons down is to ask again.</p>
+</div>
+
+<div class="item">
+  <p><span class="tag s">Gap</span><strong>Step 23: the "Undo is refused when" list is incomplete.</strong></p>
+  <p>It names a newer set, a turn changed by hand and an ended session. It also needs: the encounter ended or a new one started, and a player or enemy removed (the fold renumbers the turn order then, <code>src/dnd/game/state.py:186-201</code>, so the saved turn index points at the wrong actor). Also, resolving writes its own <code>turn_advanced</code> event right after <code>action_resolved</code> (<code>play.py:237</code>), the same event type as a manual Next. The step should say how the fold tells the two apart.</p>
+</div>
+
+<div class="item">
+  <p><span class="tag s">Gap</span><strong>"Nothing moves" checks have no shared tool; Step 29's cannot run as written.</strong></p>
+  <p>Step 20 asks for a Playwright script but lists no file for it, so it is not committed and later steps cannot reuse it. Step 29 asserts "the overlay opens without moving the composer" in vitest, which has no page layout and cannot measure position. Put the script in Step 20's file list (for example <code>docs/parent-redesign/harness/check_layout.py</code>) and have Steps 24, 26 and 29 run it. The step should also state the set-up the script needs in a fresh worktree: <code>npm install</code> and <code>npm run build</code> first (the demo server serves <code>frontend/dist</code>), and Playwright through <code>uv run --with playwright</code> with installed Chrome, as the harness README says.</p>
+</div>
+
+<div class="item">
+  <p><span class="tag s">Gap</span><strong>Steps 29 and 32: pairing codes die after five minutes.</strong></p>
+  <p><code>CODE_TTL</code> is five minutes (<code>src/dnd/core/pairing.py:42</code>). "Codes shown without a click", requested "once", and "shown until the seat connects" will show dead codes on a slow evening. The steps need a rule (renew when it expires, using the <code>expires_at</code> the route already returns) and a test. Twenty wrong codes also cancel every live code (<code>pairing.py:51</code>); the page should show that rather than a stale code.</p>
+</div>
+
+<div class="item">
+  <p><span class="tag s">Gap</span><strong>Step 21: "Again" has no source for the last questions.</strong></p>
+  <p>The list of past rounds (<code>rounds</code>) arrives in Step 22, after this step. Either Step 21 keeps the last two questions in the page only (lost on reload, say so), or "Again" moves to Step 22.</p>
+</div>
+
+<div class="item">
+  <p><span class="tag s">Gap</span><strong>Step 26: "every open job carries title, time and origin" changes a field the plan did not search.</strong></p>
+  <p><code>state.open_jobs</code> is a list of ids used in about twenty places (<code>frontend/src/shared/types.ts:194</code>, <code>Play.tsx:78</code>, <code>image_jobs.py</code>, five test files). The plan's consumer search covers only <code>pending_images</code>. Say where the job details go (a new field beside <code>open_jobs</code> is the smaller change) and add <code>open_jobs</code> to the attached search.</p>
+</div>
+
+<div class="item">
+  <p><span class="tag s">Gap</span><strong>Review depth for three steps (RV5).</strong></p>
+  <p>The plan's own rule sends token, pairing and end-of-session steps to the deep review. Three more steps change things where a quiet mistake is costly, which is what the deep review is for (trigger list: <code><workspace>/.claude\skills\review-deep\core.md</code>, header): Step 23 adds an event that rewinds the game state; Step 26 changes which picture files a child token may fetch; Step 34 changes how a saved character is identified and stored.</p>
+</div>
+
+<div class="item">
+  <p><span class="tag s">Gap</span><strong>Steps 20 and 26 are each two slices (RV6).</strong></p>
+  <p>Step 20 touches 14 files, builds seven new components and a stylesheet, and adds a browser check; Steps 21 to 31 all wait on it. Step 26 changes the event data, the approval route, the tray rows, avatar labelling and adds a picture strip to the Now bar. A failed review on either one holds up a lot of work.</p>
+</div>
+
+<h2>Missing items</h2>
+<table>
+  <tr><th>Step</th><th>What is missing</th><th>Evidence</th></tr>
+  <tr><td>24</td><td><code>src/dnd/game/state.py</code> and <code>tests/test_state.py</code> are not in Files. A new event type without a fold handler stops the server from starting.</td><td><code>state.py:429-430</code> raises unless handlers match <code>EVENT_TYPES</code></td></tr>
+  <tr><td>20</td><td><code>ParentControls.tsx</code> (holds Settings, the microphone switches and the transcript) and <code>StatePanel.tsx</code> are not mentioned anywhere in the plan.</td><td><code>frontend/src/parent/components/ParentControls.tsx:1-20</code></td></tr>
+  <tr><td>20 to 36</td><td>No step says which old panel it deletes. Section 4 promises "deleted in the step that replaces them"; put the file name in each step's Produces.</td><td>Section 4, last row</td></tr>
+  <tr><td>34</td><td>Files list <code>events.py</code>, but section 5 says the only new events are two others. A <code>character_set</code> with the same id and a new name already keeps the avatar, so no new event may be needed. Also undecided: after "Lnua" is renamed "Luna" (id stays <code>lnua</code>), what a later typed "Luna" or "Lnua" resolves to.</td><td><code>state.py:143-147</code>; <code>src/dnd/api/players.py:113-120</code></td></tr>
+  <tr><td>15</td><td>The silence window has no value. The server pings every interval set by an environment variable; the window must be clearly longer than that interval, or a quiet game reconnects for no reason.</td><td><code>src/dnd/ws/heartbeat.py:1-20</code></td></tr>
+  <tr><td>24, 27</td><td>The numbers behind "Calm, Normal, Busy" and "Every N min" are not given. They must fit the allowed ranges (idea calls 30 to 600 s, drip 5 to 120 s). The mock-up says "Every 5 min".</td><td><code>src/dnd/config.py:51-60</code></td></tr>
+  <tr><td>M3</td><td>Placeholders <code>&lt;repo&gt;</code> and <code>&lt;scratch folder&gt;</code> in the commands.</td><td>Plan lines 416-417</td></tr>
+  <tr><td>Section 8</td><td>The "commit before issues" row covers only the harness. <code>docs/plans/</code>, <code>docs/parent-redesign/</code> and the edit to <code>plan.md</code> are all uncommitted today.</td><td><code>git status</code></td></tr>
+</table>
+
+<h2>Nice-to-haves</h2>
+<ul>
+  <li>Step 19: <code>post_pair</code> is a threadpool route, so its signal to the parent must go through <code>publish_threadsafe</code> (<code>src/dnd/core/pubsub.py:169</code>). Worth one line in the step.</li>
+  <li>Step 30: "the parent's mirrors match" has no test line.</li>
+  <li>Step 31: the main button makes several requests (create session, add players, set characters). Say what the page shows if one fails part-way.</li>
+  <li><code>AGENTS.md</code> still says "No code yet" and calls <code>plan.md</code> the one plan; update it at the next repo update.</li>
+  <li>Blank <code>Issue: #</code> fields are expected until the issues are created.</li>
+  <li>Steps carry no status markers, so the Observer will show no progress figure for this plan.</li>
+</ul>
+
+<h2>What I checked that holds</h2>
+<ul>
+  <li>The steps name 92 distinct files: 78 exist; the 14 that do not are the new components in section 5.</li>
+  <li>Resolve requires outcome text (<code>play.py:331</code>); ending does not clear the action set (<code>state.py:118-121</code>); pairing publishes nothing (<code>src/dnd/api/auth.py:325-377</code>); approving a scene picture always makes it the main picture (<code>state.py:374-376</code>); the child token lives in session storage, so a closed tab cannot rejoin.</li>
+  <li>The socket heartbeat is an ordinary message the page can see, so the Step 15 watchdog is workable.</li>
+  <li><code>tests/test_frontend_types.py</code>, <code>tests/fixtures/sample_session.txt</code> and the <code>--minutes</code>, <code>--port</code>, <code>--data</code> options used by M3 exist.</li>
+  <li>M3 is a manual step that produces no code; no step uses a browser reviewer; step headings and fields are in the form the build tools read.</li>
+</ul>
+
+</body>
+</html>

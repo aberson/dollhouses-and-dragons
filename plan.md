@@ -778,6 +778,13 @@ Problems found in M1 that would spoil play are fixed before M2.
 
 After all Automated Steps complete: **Please run M1 next.**
 
+### Phase 2: parent interface redesign and usability fixes
+
+Planned 2026-12-30 after the walk-through of 28 sample workflows. The steps (15 to 42, and manual
+step M3) are in `docs/plans/parent-redesign-plan.md`; the approved design is
+`docs/parent-redesign/parent-redesign.html`. Order: Steps 15 to 32, then M3, then M2 (above), then
+Steps 33 to 42.
+
 ## 12. Appendix
 
 ### Proven provider calls (2026-12-29)
@@ -829,7 +836,7 @@ Toybox is under the MIT License by the same owner; this project uses the MIT Lic
 | P6 | P | v0 is a thin full loop; things that cannot be done now may wait | stands |
 | P7 | P | Not public until after the first play session | stands |
 | P8 | P | Suggestions about one every 10 s, gone after 2 minutes; parent approves | stands |
-| P9 | P | Scene picture about every 60 s (a setting); parent approves before children see it | stands |
+| P9 | P | Scene picture about every 60 s (a setting); parent approves before children see it | changed 2026-12-30 by PR5 |
 | P10 | P | Reuse toybox where useful; rewriting is allowed | stands |
 | P11 | P | Plan and build in the dev main window | stands |
 | P12 | P | Private GitHub repository now; switch to public after first play and a name check | stands |
@@ -856,3 +863,11 @@ Toybox is under the MIT License by the same owner; this project uses the MIT Lic
 | P14 | P | Text model per task must be easy for the operator to change (settings panel picker, applies at once) | stands |
 | D18 | D | Action sets can be aimed at one seat (`for_seat`), as the hook for turns | stands |
 | D17 | D | Fourteen build steps (review split the auth, picture and suggestion steps); second-device check added to M1 | stands |
+| PR1 | P | Parent page is four screens (Home, Get ready, Play, Wrap up); Play is a fixed top bar, "Ask the children" and a "Waiting for you" tray | decided 2026-12-30 |
+| PR2 | P | Parent page is built for the host computer; a tablet gets a one-column fold | decided 2026-12-30 |
+| PR3 | P | Tablets pair again each session, with codes shown without a click | decided 2026-12-30 |
+| PR4 | P | A round is finished with "This happens" on a choice, with Undo; typed outcome optional | decided 2026-12-30 |
+| PR5 | P | Pictures are made when asked; the timer is off by default and never runs during turns (changes P9) | decided 2026-12-30 |
+| PR6 | P | Child screen: scene title with the picture, and a coloured read-aloud "your turn" with the avatar | decided 2026-12-30 |
+| PR7 | P | Order: fixes and the Play screen, then the play test, then the other screens | decided 2026-12-30 |
+| PR8 | P | A suggested set of choices is always ready where the parent asks the children | decided 2026-12-30 |
