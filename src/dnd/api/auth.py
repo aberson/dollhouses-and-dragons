@@ -373,6 +373,9 @@ def post_pair(
             seat=redeemed.seat,
             now=now(),
         )
+    request.app.state.pubsub.publish_threadsafe(
+        build_envelope(Topic.session_state, {"devices_changed": True})
+    )
     _logger.info("device paired for seat %s", redeemed.seat)
     return {"token": issued.token, "seat": redeemed.seat}
 

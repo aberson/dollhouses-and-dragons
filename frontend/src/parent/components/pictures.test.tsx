@@ -59,6 +59,7 @@ function view(
     saved_characters: [],
     paired_seats: [],
     child_views: {},
+    devices: {},
   };
 }
 

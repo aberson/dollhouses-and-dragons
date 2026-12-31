@@ -259,6 +259,7 @@ export interface ParentView {
   paired_seats: string[];
   open_avatar_seats?: string[];
   child_views: Record<string, ChildView>;
+  devices: Record<string, { paired: boolean; connected: boolean; last_seen: string | null }>;
 }
 
 export interface PairingCode {

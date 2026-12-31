@@ -373,6 +373,7 @@ async def _serve(
     scope about 1 time in 30 (seen under the test client).
     """
     allowed = topics_for_scope(subject.scope)
+    sub.seen(subject.seat, now().isoformat())
     await ws.send_json(
         {
             "type": "ready",
@@ -426,6 +427,7 @@ async def _serve(
         while True:
             text = await _receive_text(ws)
             last_seen = loop.time()
+            sub.seen(subject.seat, now().isoformat())
             await _handle(_parse(text))
 
     async def _heartbeat_loop() -> None:

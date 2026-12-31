@@ -33,7 +33,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Final
 
-from dnd.ws.envelope import Envelope
+from dnd.ws.envelope import Envelope, build_envelope
 from dnd.ws.topics import Topic
 
 _logger = logging.getLogger(__name__)
@@ -57,6 +57,7 @@ class SubscriberState:
     topics: set[Topic]
     session: SessionKey | None = None
     revoked: asyncio.Event = field(default_factory=asyncio.Event)
+    seat: str | None = None
     dropped: int = 0
     closed: bool = False
 
@@ -98,6 +99,9 @@ class Subscriber:
     def qsize(self) -> int:
         return self._state.queue.qsize()
 
+    def seen(self, seat: str | None, timestamp: str) -> None:
+        self._hub.seen(self._state, seat, timestamp)
+
     def close(self) -> None:
         self._hub.unsubscribe(self)
 
@@ -119,6 +123,7 @@ class PubSub:
             raise ValueError("max_per_subscriber must be >= 1")
         self._max = max_per_subscriber
         self._subs: list[SubscriberState] = []
+        self._last_seen: dict[SessionKey, dict[str, str]] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop | None) -> None:
@@ -135,6 +140,28 @@ class PubSub:
         self._subs.append(state)
         return Subscriber(self, state)
 
+    def seen(self, state: SubscriberState, seat: str | None, timestamp: str) -> None:
+        if state.session is None or seat is None or state.revoked.is_set():
+            return
+        self._last_seen.setdefault(state.session, {})[seat] = timestamp
+        if state.seat is None:
+            state.seat = seat
+            self.publish(build_envelope(Topic.session_state, {"devices_changed": True}))
+
+    def devices(
+        self, session: SessionKey, seats: Iterable[str], paired: Iterable[str]
+    ) -> dict[str, dict[str, object]]:
+        connected = {s.seat for s in self._subs if s.session == session and not s.revoked.is_set()}
+        seen = self._last_seen.get(session, {})
+        return {
+            seat: {
+                "paired": seat in paired,
+                "connected": seat in connected,
+                "last_seen": seen.get(seat),
+            }
+            for seat in seats
+        }
+
     def unsubscribe(self, sub: Subscriber) -> None:
         state = sub.state
         if state.closed:
@@ -142,6 +169,8 @@ class PubSub:
         state.closed = True
         with contextlib.suppress(ValueError):
             self._subs.remove(state)
+        if state.seat is not None and not state.revoked.is_set():
+            self.publish(build_envelope(Topic.session_state, {"devices_changed": True}))
 
     @property
     def subscriber_count(self) -> int:
@@ -186,6 +215,7 @@ class PubSub:
 
     def revoke_session(self, session: SessionKey) -> int:
         """Cut off every subscriber bound to ``session``; returns how many were cut off."""
+        self._last_seen.pop(session, None)
         count = 0
         for state in list(self._subs):
             if state.session == session and not state.revoked.is_set():

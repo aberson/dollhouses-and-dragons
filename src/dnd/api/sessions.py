@@ -78,6 +78,9 @@ async def get_current_session(
 ) -> dict[str, Any]:
     view = await asyncio.to_thread(_parent_snapshot, engine, conn, now)
     key = view["campaign"]["id"], view["session"]["id"]
+    view["devices"] = request.app.state.pubsub.devices(
+        key, view["child_views"], view["paired_seats"]
+    )
     view["suggestions"] = request.app.state.suggester.visible(key)
     return view
 

@@ -208,6 +208,7 @@ non-zero when a watched element moved.
 ### Step 19: The parent sees which tablets are connected
 - **Problem:** The parent page is not told when a tablet pairs, and "paired" does not mean connected (F3).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers deep --isolation worktree
 - **Files:** `src/dnd/api/auth.py`, `src/dnd/core/pubsub.py`, `src/dnd/ws/server.py`, `src/dnd/game/views.py`, `src/dnd/api/sessions.py`, `frontend/src/shared/types.ts`, `tests/test_pairing.py`, `tests/test_ws.py`, `tests/test_lobby.py`

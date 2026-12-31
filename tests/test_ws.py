@@ -629,6 +629,68 @@ def test_c12_an_oversized_message_after_auth_closes(
 # --- C13: a child sees only its own session ------------------------------------------------------
 
 
+def test_presence_ignores_unbound_and_revoked_subscribers():
+    hub = PubSub()
+    key = ("zulven", "session-001")
+    other = ("mavora", "session-001")
+    parent = hub.subscribe([Topic.session_state])
+    parent.seen(None, "first")
+    assert parent.qsize() == 0
+    child = hub.subscribe(session=key)
+    child.seen("p1", "first")
+    child.seen("p1", "second")
+    assert parent.qsize() == 1
+    assert hub.devices(other, ["p1"], [])["p1"] == {
+        "paired": False,
+        "connected": False,
+        "last_seen": None,
+    }
+    hub.revoke_session(key)
+    child.seen("p1", "late")
+    assert hub.devices(key, ["p1"], [])["p1"] == {
+        "paired": False,
+        "connected": False,
+        "last_seen": None,
+    }
+    child.close()
+    parent.close()
+    assert parent.qsize() == 1
+
+
+def test_parent_sees_pair_connect_and_disconnect_without_informing_siblings(
+    app, parent, session, now
+):
+    app.state.ws_heartbeat = replace(FAST, ping_interval_sec=3.0)
+    sibling = _pair(app, parent, "p2")
+    with (
+        authed(parent, sibling, ["session.state"]) as sibling_ws,
+        authed(parent, _token(app, now), ["session.state"]) as parent_ws,
+    ):
+        child = _pair(app, parent)
+        assert parent_ws.receive_json()["payload"] == {"devices_changed": True}
+        devices = parent.get("/api/sessions/current").json()["devices"]
+        assert devices["p1"] == {"paired": True, "connected": False, "last_seen": None}
+        assert devices["p2"]["connected"] is True
+        with authed(parent, child, ["session.state"]) as tablet:
+            assert parent_ws.receive_json()["payload"] == {"devices_changed": True}
+            devices = parent.get("/api/sessions/current").json()["devices"]
+            assert devices["p1"]["connected"] is True and devices["p1"]["last_seen"]
+            before = devices["p1"]["last_seen"]
+            now.advance(seconds=1)
+            tablet.send_json({"type": "pong"})
+            assert_nothing_pending(tablet)
+            seen = parent.get("/api/sessions/current").json()["devices"]["p1"]["last_seen"]
+            assert seen > before
+        assert parent_ws.receive_json()["payload"] == {"devices_changed": True}
+        devices = parent.get("/api/sessions/current").json()["devices"]
+        assert devices["p1"] == {"paired": True, "connected": False, "last_seen": seen}
+        assert devices["p2"]["connected"] is True
+        assert_nothing_pending(sibling_ws)
+        headers = {TOKEN_HEADER: sibling}
+        assert parent.get("/api/sessions/current", headers=headers).status_code == 403
+        assert "devices" not in parent.get("/api/child/view", headers=headers).json()
+
+
 def test_c13_a_child_receives_session_state_only_for_its_session(
     app: FastAPI, parent: TestClient, session: tuple[str, str], now: FakeNow
 ) -> None:
@@ -638,6 +700,7 @@ def test_c13_a_child_receives_session_state_only_for_its_session(
         authed(parent, _token(app, now), ["session.state"]) as parent_ws,
         authed(parent, child, ["session.state"]) as child_ws,
     ):
+        assert parent_ws.receive_json()["payload"] == {"devices_changed": True}
         _publish(parent, build_envelope(Topic.session_state, {"version": 99}), other)
         _publish(parent, build_envelope(Topic.session_state, {"version": 98}), None)
         assert parent_ws.receive_json()["payload"] == {"version": 99}
@@ -719,6 +782,7 @@ def test_c15_parent_and_child_sockets_both_receive_session_state_after_an_append
         authed(parent, _token(app, now), ["session.state"]) as parent_ws,
         authed(parent, child, ["session.state"], origin=LAN_ORIGIN) as child_ws,
     ):
+        assert parent_ws.receive_json()["payload"] == {"devices_changed": True}
         event = append_event(parent, *session, "scene_set", {"title": "Cave", "detail": ""})
         for ws in (parent_ws, child_ws):
             message = ws.receive_json()
@@ -895,6 +959,7 @@ def test_c18_an_open_child_socket_is_closed_when_its_session_ends(
         authed(parent, _token(app, now), ["session.state"]) as parent_ws,
         authed(parent, child, ["session.state"]) as child_ws,
     ):
+        assert parent_ws.receive_json()["payload"] == {"devices_changed": True}
         event = append_event(parent, *session, "session_ended")
         # The child gets the close, not the last signal; the parent gets the signal.
         assert_closed(child_ws, CLOSE_POLICY)
