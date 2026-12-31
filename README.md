@@ -10,6 +10,53 @@ and character name, the current scene picture, and big action buttons that are r
 Nothing made by the AI reaches a child screen until the parent approves it. Each play session is
 saved in a folder inside its campaign folder, and the next session continues the story.
 
+## What it looks like
+
+The parent's Play screen. The top bar shows what each child's tablet is showing right now, the
+scene, the buttons that are up with each child's pick, and whose turn it is. Below it the parent
+asks the children something on the left; ideas and new pictures wait on the right until the parent
+uses them.
+
+![The parent's Play screen: the children's screens, the scene, the buttons that are up and the turn in a top bar; Ask the children on the left; ideas and pictures waiting on the right](docs/readme/play.png)
+
+A child's tablet: the character, whose turn it is, the scene picture and big buttons. The "?" beside
+each button reads it aloud.
+
+<img src="docs/readme/child.png" alt="A child's tablet showing the character, a Your turn banner, the scene picture and three large choice buttons" width="360">
+
+Getting ready: one card per child with their character, their avatar and the pairing code for their
+tablet.
+
+![The Get ready screen: a card for each child with avatar, character, connection state and pairing code](docs/readme/get-ready.png)
+
+Asking for a picture opens a box filled in from the scene, which can be edited for that one
+picture. The picture style, and whether pictures must stay gentle, are set in Settings.
+
+![The box that opens when asking for a new picture, filled in with the current scene](docs/readme/new-picture.png)
+
+The names and pictures above are invented samples. The pictures were made by the app's own picture
+tool; the screens were captured from the demo server described below, which runs with the
+microphone off.
+
+## Try it without the AI tools
+
+The demo server is the real app with canned story ideas and placeholder pictures, so it needs no
+`claude` or `codex` sign-in and spends nothing. It keeps its data in the folder you name, apart
+from real play.
+
+```powershell
+uv sync
+Push-Location frontend
+npm install
+npm run build
+Pop-Location
+uv run python docs/parent-redesign/harness/serve_demo.py --port 8471 --data "$env:TEMP\dnd-demo"
+```
+
+Open `http://127.0.0.1:8471/parent`, set a PIN, make a campaign and a session, add a player and
+press Start. Open `http://127.0.0.1:8471/child` in another browser window and type the pairing
+code to see the child's side.
+
 ## Stack
 
 | Layer | Tool | Why |

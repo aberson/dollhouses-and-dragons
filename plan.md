@@ -835,12 +835,12 @@ Toybox is under the MIT License by the same owner; this project uses the MIT Lic
 | P4 | P | Child view chosen per session: one device per child, or one shared party screen | stands |
 | P5 | P | Pictures through the OpenAI subscription; speed over quality; Flare not required | stands |
 | P6 | P | v0 is a thin full loop; things that cannot be done now may wait | stands |
-| P7 | P | Not public until after the first play session | stands |
+| P7 | P | Not public until after the first play session | changed 2026-12-31: made public at the operator's word after his own trial use |
 | P8 | P | Suggestions about one every 10 s, gone after 2 minutes; parent approves | stands |
 | P9 | P | Scene picture about every 60 s (a setting); parent approves before children see it | changed 2026-12-30 by PR5 |
 | P10 | P | Reuse toybox where useful; rewriting is allowed | stands |
 | P11 | P | Plan and build in the dev main window | stands |
-| P12 | P | Private GitHub repository now; switch to public after first play and a name check | stands |
+| P12 | P | Private GitHub repository now; switch to public after first play and a name check | changed 2026-12-31: switched to public at the operator's word; sensitive-information sweep run first |
 | D1 | D | Start fresh and copy toybox modules; do not fork | stands |
 | D2 | D | Pictures via Codex; text via Claude or Codex, model chosen per task (suggestions: Claude Haiku; summary: Claude Sonnet by default) | changed 2026-12-29 |
 | D3 | D | Game data in folders with an append-only events file; SQLite only for auth | stands |

@@ -70,7 +70,8 @@ installed and signed in on the host, a microphone. An NVIDIA graphics card is op
 
 ## Privacy rules (public repository)
 
-Never commit anything under `data/`, any generated picture, or any transcript. Code, tests, docs,
+Never commit anything under `data/`, any generated picture, or any transcript. The one exception
+is the sample screenshots under `docs/readme/`, which use invented names and sample art. Code, tests, docs,
 fixtures, commit messages and issues say "Child A" and "Child B"; never a real child's name.
 
 ## Agent coordination (Passing Notes)
