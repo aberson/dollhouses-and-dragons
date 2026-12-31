@@ -14,13 +14,13 @@ import { ApiError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 import { HeardTab, type useTranscript } from "../play/HeardTab";
 import { NowBar } from "../play/NowBar";
-import type { ParentView, ShelfPicture } from "../../shared/types";
+import type { ParentView, ShelfPicture, Suggestion } from "../../shared/types";
 import type { ShowButtons } from "../play/AskBox";
 import { AskBox, seatName } from "../play/AskBox";
 import { TurnOrderTab } from "../play/TurnOrderTab";
 import { PendingPictures } from "../components/PendingPictures";
 import { StoryTab } from "../play/StoryTab";
-import { SteerBox } from "../components/SteerBox";
+import { WaitingTray } from "../play/WaitingTray";
 import { SuggestionStrip } from "../components/SuggestionStrip";
 
 export interface PlayProps {
@@ -34,6 +34,14 @@ export interface PlayProps {
 export function Play(props: PlayProps): JSX.Element {
   const { api, view, onChanged } = props;
   const { campaign, session, state } = view;
+  const [draft, setDraft] = useState<Suggestion | null>(null);
+  const [composerDirty, setComposerDirty] = useState(false);
+  function changeFirst(card: Suggestion): string {
+    if (card.kind === "action_set" && composerDirty) return "Finish or clear the question already typed first.";
+    setDraft(card);
+    if (card.kind !== "action_set") setTab("Story");
+    return "";
+  }
   const [tab, setTab] = useState("Story");
   const [pictures, setPictures] = useState<ShelfPicture[]>([]);
   const [replacement, setReplacement] = useState<{ show: ShowButtons; staleView?: ParentView } | null>(null);
@@ -70,7 +78,8 @@ export function Play(props: PlayProps): JSX.Element {
           <button onClick={() => setReplacement(null)}>Keep the current buttons</button>
           <button onClick={() => void send(replacement.show)}>Replace anyway</button>
         </section>}
-        <AskBox forSeat={forSeat} selectSeat={selectSeat} followsTurn={override === null} recent={recent} confirmShow={confirmShow} inEncounter={!!state.encounter}
+        <AskBox draft={draft?.kind === "action_set" ? draft : null} onDirty={setComposerDirty}
+          clearDraft={() => setDraft(null)} forSeat={forSeat} selectSeat={selectSeat} followsTurn={override === null} recent={recent} confirmShow={confirmShow} inEncounter={!!state.encounter}
           currentSeat={current?.kind === "seat" ? current.id : undefined}
           api={api}
           sessionId={session.id}
@@ -82,7 +91,7 @@ export function Play(props: PlayProps): JSX.Element {
           {["Story", "Turn order", "What I heard"].map(t =>
             <button role="tab" key={t} aria-selected={t === tab} onClick={() => setTab(t)}>{t}</button>)}
         </div>
-        <div role="tabpanel" aria-label="Story" hidden={tab !== "Story"}><StoryTab
+        <div role="tabpanel" aria-label="Story" hidden={tab !== "Story"}><StoryTab draft={draft} clearDraft={() => setDraft(null)}
           api={api}
           sessionId={session.id}
           state={state}
@@ -97,16 +106,14 @@ export function Play(props: PlayProps): JSX.Element {
           {session.options.whisper ? <HeardTab transcript={props.heard} /> : <p>Microphone off</p>}
         </div>
       </div>
-      <aside className="play-tray" aria-label="Waiting for you">
-        <h2>Waiting for you</h2>
+      <WaitingTray api={api} view={view}>
         {props.notices}
-        <SuggestionStrip forSeat={forSeat} confirmShow={confirmShow}
+        <SuggestionStrip changeFirst={changeFirst} forSeat={forSeat} confirmShow={confirmShow}
           api={api}
           sessionId={session.id}
-          suggestions={view.suggestions.filter((card) => card.kind !== "character")}
+          suggestions={view.suggestions.filter((card) => card.kind !== "character").reverse()}
           onChanged={onChanged}
         />
-        <SteerBox api={api} sessionId={session.id} />
         <ShelfStrip onPictures={setPictures} api={api} campaignId={campaign.id} sessionId={session.id} sceneTitle={state.scene.title} version={state.version} onChanged={onChanged} />
         <PregenerateBox api={api} campaignId={campaign.id} sessionId={session.id} pending={state.pending_images} onChanged={onChanged} />
         <PendingPictures
@@ -126,7 +133,7 @@ export function Play(props: PlayProps): JSX.Element {
             <li key={p.seat}>{seatName(p)}</li>
           ))}
         </ul>
-      </aside>
+      </WaitingTray>
     </section>
   );
 }

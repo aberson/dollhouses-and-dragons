@@ -14,10 +14,11 @@ interface ApprovalCardProps {
   card: Suggestion;
   confirmShow?: ConfirmShow;
   forSeat?: string;
+  changeFirst?: (card: Suggestion) => string;
   onRemoved: (id: string, notice?: string) => void;
 }
 
-export function ApprovalCard({ api, sessionId, card, onRemoved, confirmShow, forSeat }: ApprovalCardProps): JSX.Element | null {
+export function ApprovalCard({ api, sessionId, card, onRemoved, confirmShow, forSeat, changeFirst }: ApprovalCardProps): JSX.Element | null {
   const expires = Date.parse(card.expires_at);
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
@@ -52,6 +53,19 @@ export function ApprovalCard({ api, sessionId, card, onRemoved, confirmShow, for
     }
   }
 
+  async function dismiss(): Promise<void> {
+    setBusy(true);
+    setError("");
+    try {
+      await api.post(`/api/sessions/${sessionId}/suggestions/${card.id}/dismiss`, {});
+      onRemoved(card.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not throw away this idea.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const seconds = Math.ceil((expires - now) / 1000);
   if (!(seconds > 0)) return null;
   return (
@@ -64,8 +78,12 @@ export function ApprovalCard({ api, sessionId, card, onRemoved, confirmShow, for
         if (card.kind === "action_set" && confirmShow) confirmShow(approve);
         else void approve();
       }}>
-        {card.kind === "action_set" ? "Show buttons" : "Approve " + card.title}
+        {card.kind === "action_set" ? "Show buttons" : changeFirst ? "Use" : "Approve " + card.title}
       </button>
+      {changeFirst && <>
+        <button disabled={busy} onClick={() => setError(changeFirst(card))}>Change first</button>
+        <button disabled={busy} onClick={() => void dismiss()}>Throw away</button>
+      </>}
       {error && <p role="alert">{error}</p>}
     </article>
   );

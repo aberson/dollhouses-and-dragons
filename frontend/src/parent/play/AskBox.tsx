@@ -8,7 +8,7 @@ import type { JSX } from "react";
 import { ApiError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 import { PLAY_LIMITS } from "../../shared/types";
-import type { Player } from "../../shared/types";
+import type { Player, Suggestion } from "../../shared/types";
 
 export interface SeenButtons {
   seen_action_set_id: string | null;
@@ -21,6 +21,9 @@ export interface AskBoxProps {
   api: ApiClient;
   sessionId: string;
   players: Player[];
+  draft: Suggestion | null;
+  onDirty: (dirty: boolean) => void;
+  clearDraft: () => void;
   currentSeat?: string;
   inEncounter: boolean;
   confirmShow: ConfirmShow;
@@ -48,6 +51,16 @@ export function AskBox(props: AskBoxProps): JSX.Element {
   useEffect(() => { setQuick(false); }, [props.inEncounter]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const { draft, onDirty } = props;
+  useEffect(() => {
+    if (!draft) return;
+    setPrompt(draft.title);
+    setChoices(EMPTY_CHOICES.map((_, i) => draft.choices?.[i] ?? ""));
+  }, [draft]);
+  useEffect(() => {
+    onDirty(prompt !== "What do you do?" || choices.some(c => c.trim() !== ""));
+  }, [prompt, choices, onDirty]);
 
   const filled = choices.filter((c) => c.trim() !== "");
   const ready = filled.length >= PLAY_LIMITS.min_choices;
@@ -80,6 +93,7 @@ export function AskBox(props: AskBoxProps): JSX.Element {
       );
       setPrompt("What do you do?");
       setChoices([...EMPTY_CHOICES]);
+      props.clearDraft();
       selectSeat(null);
       setQuick(false);
       onChanged();
@@ -97,6 +111,7 @@ export function AskBox(props: AskBoxProps): JSX.Element {
       style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12, marginBottom: 12 }}
     >
       <h2 style={{ fontSize: 20, marginTop: 0 }}>Ask the children</h2>
+      {draft && <p>Draft &mdash; not on the screens yet</p>}
       <button type="button" disabled={busy} onClick={() =>
         ask(prompt === "What do you do?" ? "Yes or no?" : prompt, ["Yes", "No"])}>Yes / No</button>
       {props.recent.map((item, i) =>

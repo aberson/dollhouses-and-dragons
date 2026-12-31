@@ -89,6 +89,7 @@ PLANTED: dict[str, list[dict[str, Any]]] = {
             }
         },
     ],
+    "suggestion_dismissed": [{"suggestion_id": "sug-1"}],
     "suggestion_approved": [{"suggestion_id": "sug-2"}],
     "image_requested": [
         {"job_id": "job-90", "purpose": "avatar", "seat": "p1", "prompt": f"{SECRET}-prompt"},

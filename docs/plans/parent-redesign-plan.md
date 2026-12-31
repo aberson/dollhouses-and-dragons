@@ -274,6 +274,7 @@ non-zero when a watched element moved.
 ### Step 25: Ideas wait in a tray with three answers
 - **Problem:** Idea cards arrive above the work area, push the page around, and can only be approved as written or left to expire (P7, C8).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `src/dnd/ai/suggester.py`, `src/dnd/api/play.py`, `src/dnd/game/events.py`, `src/dnd/game/state.py`, `frontend/src/shared/types.ts`, `frontend/src/parent/play/WaitingTray.tsx`, `frontend/src/parent/play/StoryTab.tsx`, `frontend/src/parent/play/AskBox.tsx`, `frontend/src/parent/components/SteerBox.tsx`, `frontend/src/parent/components/SuggestionStrip.tsx`, `tests/test_suggester.py`, `tests/test_play.py`, `tests/test_state.py`, `frontend/src/parent/components/suggestions.test.tsx`

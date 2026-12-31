@@ -3,7 +3,7 @@
 // {op, title?, name?, detail?}. Only the scene title reaches the children; every detail, the
 // activity and the cast stay on this page.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent, JSX } from "react";
 
 import { ApiError } from "../../shared/api";
@@ -11,6 +11,7 @@ import type { ApiClient } from "../../shared/api";
 import { PLAY_LIMITS } from "../../shared/types";
 import type {
   AdventureSeed,
+  Suggestion,
   CastMember,
   GameState,
   StateOpBody,
@@ -22,6 +23,8 @@ export interface StoryTabProps {
   api: ApiClient;
   sessionId: string;
   state: GameState;
+  draft: Suggestion | null;
+  clearDraft: () => void;
   seed: AdventureSeed | null | undefined;
   onChanged: () => void;
 }
@@ -66,6 +69,7 @@ function SeedSummary(props: { seed: AdventureSeed | null | undefined }): JSX.Ele
 
 interface TitleDetailFormProps {
   kind: "scene" | "activity";
+  draft: Suggestion | null;
   current: TitleDetail;
   send: Send;
   busy: boolean;
@@ -75,6 +79,9 @@ function TitleDetailForm(props: TitleDetailFormProps): JSX.Element {
   const { kind, current, send, busy } = props;
   const [title, setTitle] = useState("");
   const [detail, setDetail] = useState("");
+  useEffect(() => {
+    if (props.draft) { setTitle(props.draft.title); setDetail(props.draft.detail); }
+  }, [props.draft]);
   const heading = kind === "scene" ? "Scene" : "Activity";
 
   async function submit(e: FormEvent): Promise<void> {
@@ -122,6 +129,7 @@ function TitleDetailForm(props: TitleDetailFormProps): JSX.Element {
 
 interface CastSectionProps {
   kind: "npc" | "enemy";
+  draft: Suggestion | null;
   members: CastMember[];
   send: Send;
   busy: boolean;
@@ -131,6 +139,9 @@ function CastSection(props: CastSectionProps): JSX.Element {
   const { kind, members, send, busy } = props;
   const [name, setName] = useState("");
   const [detail, setDetail] = useState("");
+  useEffect(() => {
+    if (props.draft) { setName(props.draft.title); setDetail(props.draft.detail); }
+  }, [props.draft]);
   const heading = kind === "npc" ? "NPCs" : "Enemies";
   const noun = kind === "npc" ? "NPC" : "enemy";
 
@@ -205,6 +216,7 @@ export function StoryTab(props: StoryTabProps): JSX.Element {
     setBusy(true);
     try {
       await api.post<VersionResponse>(`/api/sessions/${sessionId}/state`, body);
+      if (props.draft && body.op.endsWith("_" + props.draft.kind)) props.clearDraft();
       onChanged();
       return true;
     } catch (err) {
@@ -219,15 +231,16 @@ export function StoryTab(props: StoryTabProps): JSX.Element {
     <section data-testid="state-panel">
       <h2 style={{ fontSize: 20 }}>The story so far</h2>
       <SeedSummary seed={seed} />
+      {props.draft && props.draft.kind !== "action_set" && <p>Draft &mdash; not on the screens yet</p>}
       {error !== null && (
         <p role="alert" data-testid="state-error" style={{ color: "#c0392b" }}>
           {error}
         </p>
       )}
-      <TitleDetailForm kind="scene" current={state.scene} send={send} busy={busy} />
-      <TitleDetailForm kind="activity" current={state.activity} send={send} busy={busy} />
-      <CastSection kind="npc" members={state.npcs} send={send} busy={busy} />
-      <CastSection kind="enemy" members={state.enemies} send={send} busy={busy} />
+      <TitleDetailForm kind="scene" draft={props.draft?.kind === "scene" ? props.draft : null} current={state.scene} send={send} busy={busy} />
+      <TitleDetailForm kind="activity" draft={props.draft?.kind === "activity" ? props.draft : null} current={state.activity} send={send} busy={busy} />
+      <CastSection kind="npc" draft={props.draft?.kind === "npc" ? props.draft : null} members={state.npcs} send={send} busy={busy} />
+      <CastSection kind="enemy" draft={props.draft?.kind === "enemy" ? props.draft : null} members={state.enemies} send={send} busy={busy} />
     </section>
   );
 }

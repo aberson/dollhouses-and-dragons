@@ -619,6 +619,74 @@ describe("Play page", () => {
     ]);
   });
 
+  it("loads ideas into drafts, protects typed choices, and sends only the edited draft", async () => {
+    const view = playingView();
+    view.state.scene.title = "Mavora";
+    for (const p of view.state.players) {
+      view.child_views[p.seat] = { status: "playing", version: 1, view_mode: "per-child",
+        me: { seat: p.seat, name: p.name, avatar_url: null }, party: [],
+        scene_title: "Mavora", main_image_url: null, action_set: null, turn: null };
+    }
+    view.suggestions = [
+      { id: "sug-1", kind: "scene", title: "Rilvor", detail: "A hidden pond.", expires_at: "2099-01-01T00:00:00Z" },
+      { id: "sug-2", kind: "action_set", title: "Go?", detail: "", choices: ["Hop", "Hum"], expires_at: "2099-01-01T00:00:00Z" },
+    ];
+    const base = "/api/sessions/session-001";
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, view),
+      ["POST " + base + "/state"]: () => json(200, { version: 9 }),
+      ["POST " + base + "/action-sets"]: () => json(201, { id: "act-2", version: 10 }),
+    }));
+    render(<ParentApp />);
+    const articles = await screen.findAllByRole("article");
+    expect(articles.map(card => card.getAttribute("aria-label"))).toEqual(["Go?", "Rilvor"]);
+    await userEvent.click(within(articles[1]).getByText("Change first"));
+    expect(screen.getByLabelText<HTMLInputElement>("Scene title").value).toBe("Rilvor");
+    const now = within(screen.getByTestId("now-bar"));
+    expect(now.getByText("Mavora", { selector: "strong" })).toBeTruthy();
+    for (const seat of ["p1", "p2"]) {
+      const mirror = within(now.getByRole("region", { name: "Tablet " + seat }));
+      expect(mirror.getByText("Mavora")).toBeTruthy();
+      expect(mirror.queryByText("Rilvor")).toBeNull();
+    }
+    expect(calls.filter(c => c.method === "POST")).toHaveLength(0);
+    await userEvent.type(screen.getByLabelText("Scene title"), " glen");
+    await userEvent.click(screen.getByTestId("set-scene"));
+    expect(bodies(calls, "POST", base + "/state")).toEqual([
+      { op: "set_scene", title: "Rilvor glen", detail: "A hidden pond." },
+    ]);
+    const change = within(articles[0]).getByText("Change first");
+    await userEvent.type(screen.getByLabelText("Choice 1"), "Stay");
+    await userEvent.click(change);
+    expect(within(articles[0]).getByRole("alert").textContent).toMatch(/already typed/);
+    expect(screen.getByLabelText<HTMLInputElement>("Choice 1").value).toBe("Stay");
+    await userEvent.clear(screen.getByLabelText("Choice 1"));
+    await userEvent.click(change);
+    expect(screen.getByLabelText<HTMLInputElement>("Question").value).toBe("Go?");
+    expect(bodies(calls, "POST", base + "/action-sets")).toEqual([]);
+    await userEvent.click(screen.getByTestId("show-action-set"));
+    expect(bodies(calls, "POST", base + "/action-sets")).toEqual([
+      { prompt: "Go?", choices: ["Hop", "Hum"], seen_action_set_id: null, seen_picks: 0 },
+    ]);
+  });
+
+  it("writes all three pace settings together for each preset", async () => {
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, playingView()),
+      "GET /api/settings": () => json(200, settings()),
+      "PUT /api/settings": call => json(200, { values: call.body }),
+    }));
+    render(<ParentApp />);
+    const ideas = within(await screen.findByRole("group", { name: "Ideas" }));
+    for (const label of ["Off", "Calm", "Normal", "Busy"]) await userEvent.click(ideas.getByText(label));
+    expect(bodies(calls, "PUT", "/api/settings")).toEqual([
+      { suggest_interval_s: 60, drip_interval_s: 15, suggestions_paused: true },
+      { suggest_interval_s: 180, drip_interval_s: 45, suggestions_paused: false },
+      { suggest_interval_s: 60, drip_interval_s: 15, suggestions_paused: false },
+      { suggest_interval_s: 30, drip_interval_s: 5, suggestions_paused: false },
+    ]);
+  });
+
   it("refuses an empty question", async () => {
     const calls = fakeServer(signedInRoutes({ "GET /api/sessions/current": () => json(200, playingView()) }));
     render(<ParentApp />);
@@ -933,7 +1001,7 @@ describe("Parent suggestion workflow", () => {
       detail: "The glowberries hum.", expires_at: new Date(Date.now() + 120000).toISOString() }];
     act(() => sockets[0]!.triggerMessage({ topic: "suggestions", schema_version: 1,
       ts: new Date().toISOString(), payload: { visible: current.suggestions } }));
-    await userEvent.click(await screen.findByRole("button", { name: "Approve Rimpli hill" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Use" }));
     expect(bodies(calls, "POST", path)).toEqual([{}]);
     expect(screen.queryByRole("article", { name: "Rimpli hill" })).toBeNull();
   });
@@ -971,12 +1039,14 @@ describe("Parent suggestion workflow", () => {
     fail = false;
     await user.click(send);
     expect(input.value).toBe("");
+    expect(screen.getByText("Steering note: Keep the glimfin friendly")).toBeTruthy();
     expect(bodies(calls, "POST", base + "/steer")).toEqual([
       { text: "Keep the glimfin friendly" }, { text: "Keep the glimfin friendly" },
     ]);
     await user.type(input, "Unsaved idea");
-    await user.click(screen.getByRole("button", { name: "Suggest now" }));
+    await user.click(screen.getByRole("button", { name: "Give me an idea" }));
     expect(input.value).toBe("Unsaved idea");
+    expect(screen.getByText("Waiting for the next idea...")).toBeTruthy();
     expect(bodies(calls, "POST", base + "/suggest-now")).toEqual([{}]);
   });
 });

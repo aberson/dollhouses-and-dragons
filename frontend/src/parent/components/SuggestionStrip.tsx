@@ -14,6 +14,7 @@ interface SuggestionStripProps {
   suggestions: Suggestion[];
   confirmShow?: ConfirmShow;
   forSeat?: string;
+  changeFirst?: (card: Suggestion) => string;
   onChanged: () => void;
 }
 
@@ -33,7 +34,7 @@ export function SuggestionStrip(props: SuggestionStripProps): JSX.Element {
       {notice && <p role="status">{notice}</p>}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         {suggestions.filter((card) => !removed.includes(card.id)).map((card) => (
-          <ApprovalCard forSeat={props.forSeat} confirmShow={props.confirmShow} key={card.id} api={api} sessionId={sessionId} card={card} onRemoved={remove} />
+          <ApprovalCard changeFirst={props.changeFirst} forSeat={props.forSeat} confirmShow={props.confirmShow} key={card.id} api={api} sessionId={sessionId} card={card} onRemoved={remove} />
         ))}
       </div>
     </div>

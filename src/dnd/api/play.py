@@ -409,6 +409,15 @@ async def post_suggest_now(
     return {"version": (await engine.load(*key)).state.version}
 
 
+@router.post("/{sid}/suggestions/{card_id}/dismiss")
+async def dismiss_suggestion(
+    session_id: SessionId, card_id: str, engine: EngineDep, request: Request
+) -> dict[str, int]:
+    wanted = validate_suggestion_id(card_id)
+    key = await asyncio.to_thread(open_session_key, engine, session_id)
+    return {"version": await request.app.state.suggester.dismiss(key, wanted)}
+
+
 @router.post("/{sid}/suggestions/{card_id}/approve")
 async def approve_suggestion(
     session_id: SessionId,

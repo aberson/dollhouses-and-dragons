@@ -7,11 +7,15 @@ import type { ApiClient } from "../../shared/api";
 interface SteerBoxProps {
   api: ApiClient;
   sessionId: string;
+  latestIdea?: string;
 }
 
-export function SteerBox({ api, sessionId }: SteerBoxProps): JSX.Element {
+export function SteerBox({ api, sessionId, latestIdea }: SteerBoxProps): JSX.Element {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState("");
+  const [requestedAt, setRequestedAt] = useState<string | null>(null);
+  const waiting = requestedAt !== null && requestedAt === (latestIdea ?? "");
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
 
@@ -22,8 +26,9 @@ export function SteerBox({ api, sessionId }: SteerBoxProps): JSX.Element {
     try {
       const steer = action === "steer";
       await api.post(`/api/sessions/${sessionId}/${action}`, steer ? { text: text.trim() } : {});
-      if (steer) setText("");
-      setFeedback(steer ? "Steering note saved." : "Suggestions requested.");
+      if (steer) { setSaved(text.trim()); setText(""); }
+      if (!steer) setRequestedAt(latestIdea ?? "");
+      setFeedback(steer ? "Steering note saved." : "");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send request.");
     } finally {
@@ -41,7 +46,9 @@ export function SteerBox({ api, sessionId }: SteerBoxProps): JSX.Element {
       <label>Steering note <input maxLength={500} value={text} disabled={busy}
         onChange={(event) => setText(event.target.value)} /></label>{" "}
       <button type="submit" disabled={busy || !text.trim()}>Send note</button>{" "}
-      <button type="button" disabled={busy} onClick={() => void send("suggest-now")}>Suggest now</button>
+      <button type="button" disabled={busy} onClick={() => void send("suggest-now")}>{busy ? "Working..." : "Give me an idea"}</button>
+      {waiting && <p role="status">Waiting for the next idea...</p>}
+      {saved && <p>Steering note: {saved}</p>}
       {feedback && <p role="status">{feedback}</p>}
       {error && <p role="alert">{error}</p>}
     </form>

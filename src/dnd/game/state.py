@@ -447,6 +447,7 @@ HANDLERS: Final[dict[str, _Handler]] = {
     "enemy_removed": _enemy_removed,
     "suggestion_offered": _no_visible_change,
     "suggestion_approved": _no_visible_change,
+    "suggestion_dismissed": _no_visible_change,
     "action_set_shown": _action_set_shown,
     "action_picked": _action_picked,
     "action_resolved": _action_resolved,

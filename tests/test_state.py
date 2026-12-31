@@ -70,11 +70,12 @@ SCRIPT: list[tuple[str, dict[str, Any]]] = [
     ("encounter_ended", {}),
     ("shelf_image_shown", {"shelf_id": "img-bbbbbbbbbbbb.jpg"}),
     ("action_reopened", {"action_set_id": "act-31"}),
+    ("suggestion_dismissed", {"suggestion_id": "sug-1"}),
 ]
 
 EXPECTED_DICT: dict[str, Any] = {
     "status": "playing",
-    "version": 43,
+    "version": 44,
     "encounter": None,
     "players": [
         {

@@ -170,6 +170,23 @@ def test_buttons_preserve_new_picks_until_confirmed(game, route):
         assert game.visible() == []
 
 
+def test_dismiss_consumes_the_card_without_showing_it(game):
+    game.play()
+    wanted = game.offer(card("action_set", "Float?", choices=["Swim", "Fly"]))
+    child = {"X-Dnd-Token": pair_child(game.client.app, game.client, "p1")}
+    path = game.base + "/suggestions/" + wanted + "/dismiss"
+    before = game.client.get("/api/child/view", headers=child).json()
+    assert game.client.post(game.base + "/suggestions/sug-999/dismiss").status_code == 404
+    assert game.client.post(path, headers=child).status_code == 403
+    game.client.post(path).raise_for_status()
+    assert game.visible() == []
+    assert game.approve(wanted).status_code == 404
+    assert read_events(game.client.app, game.cid, game.sid)[-1]["type"] == "suggestion_dismissed"
+    after = game.client.get("/api/child/view", headers=child).json()
+    assert after == {**before, "version": before["version"] + 1}
+    assert "Float?" not in json.dumps(after)
+
+
 def test_scene_and_actions_only_reach_child_after_parent_approval(game):
     game.play()
     child = {"X-Dnd-Token": pair_child(game.client.app, game.client, "p1")}

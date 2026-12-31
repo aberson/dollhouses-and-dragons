@@ -57,7 +57,24 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
 
     snapshots = {"initial": measure()}
     for event in events:
-        if event == "suggestion":
+        if event.startswith("idea-"):
+            count = int(event.split("-")[1])
+            if count == 1:
+                response = page.request.put(
+                    "/api/settings",
+                    data={"drip_interval_s": 5, "suggestions_per_call": 4},
+                    headers={"X-Dnd-Token": token},
+                )
+                assert response.ok
+                post(session + "/suggest-now", {}, token)
+            page.get_by_role("article").nth(count - 1).wait_for(timeout=45_000)
+        elif event == "dismiss":
+            first = page.get_by_role("article").first
+            title = first.get_attribute("aria-label")
+            first.get_by_role("button", name="Throw away").click()
+            expect(page.get_by_role("article", name=title, exact=True)).to_have_count(0)
+            page.evaluate("window.scrollTo(0, 0)")
+        elif event == "suggestion":
             post(session + "/suggest-now", {}, token)
             page.get_by_role("article").first.wait_for(timeout=45_000)
         elif event == "picture":

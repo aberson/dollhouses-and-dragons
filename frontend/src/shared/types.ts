@@ -14,6 +14,7 @@ export const EVENT_TYPES = [
   "enemy_removed",
   "suggestion_offered",
   "suggestion_approved",
+  "suggestion_dismissed",
   "action_set_shown",
   "action_picked",
   "action_resolved",

@@ -7,6 +7,7 @@ import type { ApiClient } from "../../shared/api";
 import { SettingsPanel } from "../components/SettingsPanel";
 import type { PauseField, SettingsSnapshot, SettingsValues } from "../components/SettingsPanel";
 import { HeardTab, useTranscript } from "../play/HeardTab";
+import { waitingCount } from "../play/WaitingTray";
 import { MicPause } from "../components/MicPause";
 import { seatName } from "../play/AskBox";
 import type { ParentView } from "../../shared/types";
@@ -118,8 +119,7 @@ export function TopBar({
       onPause={pause} onSave={write} />
   );
   if (view) {
-    const waiting = view.suggestions.filter((s) => s.kind !== "character").length
-      + view.state.pending_images.length + view.state.open_jobs.length;
+    const waiting = waitingCount(view);
     return <section className="play-top" aria-label="Play controls">
       <div className="play-id"><strong>{view.campaign.name}</strong><span>{view.session.name}</span></div>
       <nav aria-label="Adventure steps">Home ? Get ready ? <b aria-current="step">Play</b> ? Wrap up</nav>

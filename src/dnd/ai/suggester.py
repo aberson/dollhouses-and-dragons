@@ -265,6 +265,17 @@ class Suggester:
         if self.job:
             await asyncio.gather(self.job, return_exceptions=True)
 
+    async def dismiss(self, key: Key, wanted: str) -> int:
+        async with self.lock:
+            if self.key != key or wanted not in self.offers:
+                raise NotFoundError("No such visible suggestion")
+            event = await self.engine.append(
+                *key, "suggestion_dismissed", {"suggestion_id": wanted}
+            )
+            del self.offers[wanted]
+            self.publish(key)
+            return event.seq
+
     async def approve(self, key: Key, wanted: str, options: ShowOptions | None = None) -> int:
         async with self.lock:
             if key == self.key and wanted in self.expired:
