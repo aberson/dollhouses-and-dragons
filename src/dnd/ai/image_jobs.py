@@ -92,7 +92,6 @@ from dnd.storage.images import (
     sweep_staging,
 )
 from dnd.storage.paths import DataPaths, validate_job_id
-from dnd.storage.sessions import read_session
 from dnd.ws.topics import Topic, notice_payload
 
 log = logging.getLogger(__name__)
@@ -368,7 +367,7 @@ class ImageJobQueue:
     # -- requests ----------------------------------------------------------------------------------
 
     def _decide_request(
-        self, state: GameState, seed: dict[str, Any] | None, origin: str = "parent"
+        self, state: GameState, seed: dict[str, Any] | None, style: str, origin: str = "parent"
     ) -> Sequence[tuple[str, object]]:
         require_playing(state)
         if len(state.open_jobs) >= self.max_open:
@@ -376,7 +375,7 @@ class ImageJobQueue:
                 f"{len(state.open_jobs)} pictures are already being made; wait for one to finish"
             )
         job_id = job_id_for(state.version + 1)
-        prompt = scene_picture_prompt(state, seed)
+        prompt = scene_picture_prompt(state, seed, style=style)
         data = {"job_id": job_id, "purpose": PURPOSE_SCENE, "prompt": prompt, "origin": origin}
         return [("image_requested", data)]
 
@@ -391,6 +390,7 @@ class ImageJobQueue:
     ) -> Event:
         key = campaign_id, session_id
         handle = await self.engine.load(*key)
+        values, _ = await asyncio.to_thread(settings_values, self.engine.paths, None)
         original = handle.state.avatar_references.get(seat) if redo else None
         if original and reference is None:
             try:
@@ -427,7 +427,7 @@ class ImageJobQueue:
                 "origin": "parent",
                 "job_id": job_id_for(state.version + len(events) + 1),
                 "seat": seat,
-                "prompt": avatar_picture_prompt(player["name"]),
+                "prompt": avatar_picture_prompt(player["name"], style=values["picture_style"]),
             }
             if name:
                 data["reference"] = name
@@ -454,6 +454,8 @@ class ImageJobQueue:
         if self._stopping:
             raise AppError("the server is stopping", code="server_stopping", status=503)
 
+        values, _ = await asyncio.to_thread(settings_values, self.engine.paths, None)
+
         def decide(state: GameState) -> Sequence[tuple[str, object]]:
             outstanding = sum(j["purpose"] == "shelf" for j in state.jobs.values())
             outstanding += sum(p["purpose"] == "shelf" for p in state.pending_images)
@@ -471,7 +473,8 @@ class ImageJobQueue:
                         "origin": "parent",
                         "title": title,
                         "prompt": scene_picture_prompt(
-                            GameState(scene={"title": title, "detail": ""})
+                            GameState(scene={"title": title, "detail": ""}),
+                            style=values["picture_style"],
                         ),
                         "job_id": job_id_for(state.version + offset),
                     },
@@ -489,13 +492,13 @@ class ImageJobQueue:
         """Append ``image_requested`` for a scene picture and start its job in the background."""
         if self._stopping:
             raise AppError("the server is stopping", code="server_stopping", status=503)
-        record = await asyncio.to_thread(read_session, self.engine.paths, campaign_id, session_id)
-        options = record.get("options")
-        seed = options.get("seed") if isinstance(options, dict) else None
+        values, options = await asyncio.to_thread(
+            settings_values, self.engine.paths, (campaign_id, session_id)
+        )
         events = await self.engine.transact(
             campaign_id,
             session_id,
-            lambda state: self._decide_request(state, seed if isinstance(seed, dict) else None),
+            lambda state: self._decide_request(state, options.get("seed"), values["picture_style"]),
         )
         return self._start_job(campaign_id, session_id, events[-1])
 
@@ -543,7 +546,9 @@ class ImageJobQueue:
                 or len(state.open_jobs) >= self.max_open
             ):
                 raise _SkipPicture
-            return self._decide_request(state, options.get("seed"), "timer")
+            return self._decide_request(
+                state, options.get("seed"), values["picture_style"], "timer"
+            )
 
         try:
             events = await self.engine.transact(*key, decide)

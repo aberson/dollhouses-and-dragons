@@ -148,6 +148,7 @@ export function TopBar({
       </div>
       {open && <section className="play-pop" role="dialog" aria-label="Settings">
         <h2>Settings</h2>
+        {error && <p role="alert">{error}</p>}
         {panel || (!error && <p>Loading settings...</p>)}
         {view && <button onClick={signOut}>Sign out</button>}
         <button onClick={() => setOpen(false)}>Close settings</button>
@@ -161,7 +162,7 @@ export function TopBar({
         <button disabled={ending} onClick={onEnd}>{ending ? "Ending session..." : "End the session"}</button>
         {endError && <p role="alert">{endError}</p>}
       </section>}
-      {error && <p className="play-status-error" role="alert">{error}</p>}
+      {!open && error && <p className="play-status-error" role="alert">{error}</p>}
     </section>
     {transcriptSessionId && !view && <div className="lobby-transcript play-card"><HeardTab transcript={transcript} /></div>}
     </>;

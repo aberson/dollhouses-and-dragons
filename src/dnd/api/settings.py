@@ -8,10 +8,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
 
+from dnd.ai.prompts import DEFAULT_PICTURE_STYLE, PICTURE_SAFETY
 from dnd.api.auth_dep import require_parent
 from dnd.api.deps import EngineDep
-from dnd.config import SETTING_LIMITS, TEXT_DEFAULTS, TEXT_MODEL_CHOICES
+from dnd.config import MAX_PICTURE_STYLE_CHARS, SETTING_LIMITS, TEXT_DEFAULTS, TEXT_MODEL_CHOICES
 from dnd.core.errors import AppError
+from dnd.core.text import strip_controls
 from dnd.settings import settings_values
 
 router = APIRouter(prefix="/api/settings", dependencies=[Depends(require_parent)])
@@ -31,6 +33,7 @@ class ParentSettings(BaseModel):
     suggestions_paused: StrictBool | None = None
     text_models: dict[str, ModelSelection] | None = None
     picture_interval_s: StrictInt | None = None
+    picture_style: str | None = None
     mic_paused: StrictBool | None = None
     pictures_paused: StrictBool | None = None
 
@@ -38,12 +41,23 @@ class ParentSettings(BaseModel):
 @router.get("")
 def get_settings(engine: EngineDep) -> dict[str, Any]:
     values, _ = settings_values(engine.paths, engine.current_session_snapshot())
-    return {"values": values, "limits": SETTING_LIMITS, "text_model_choices": TEXT_MODEL_CHOICES}
+    return {
+        "values": values,
+        "limits": SETTING_LIMITS,
+        "text_model_choices": TEXT_MODEL_CHOICES,
+        "picture_style_default": DEFAULT_PICTURE_STYLE,
+        "picture_style_safety": PICTURE_SAFETY,
+        "picture_style_max": MAX_PICTURE_STYLE_CHARS,
+    }
 
 
 @router.put("")
 async def put_settings(engine: EngineDep, body: ParentSettings, request: Request) -> dict[str, Any]:
     changes = body.model_dump(exclude_none=True)
+    if body.picture_style is not None:
+        changes["picture_style"] = strip_controls(body.picture_style)
+        if len(changes["picture_style"]) > MAX_PICTURE_STYLE_CHARS:
+            raise AppError("picture_style is outside its limits", code="out_of_range", status=422)
     for name, limits in SETTING_LIMITS.items():
         if name in changes and not limits["min"] <= changes[name] <= limits["max"]:
             raise AppError(f"{name} is outside its limits", code="out_of_range", status=422)

@@ -39,12 +39,14 @@ def inspect(page: Page, out: Path, name: str, button: str | None = None) -> dict
     return report
 
 
-def walk(page: Page, out: Path) -> bool:
+def walk(page: Page, out: Path, settings_only: bool = False) -> bool:
     pages = {}
     positions = {}
     get = page.get_by_test_id
 
     def record(name: str, button: str | None = None):
+        if settings_only and name != "settings":
+            return
         pages[name] = inspect(page, out, name, button)
 
     def measure(event: str):
@@ -82,7 +84,12 @@ def walk(page: Page, out: Path) -> bool:
     measure("empty")
     page.get_by_role("button", name="Settings", exact=True).click()
     page.get_by_role("button", name="Save settings").wait_for()
+    expect(page.get_by_role("textbox", name="Picture style")).to_be_visible()
     record("settings", "Start")
+    if settings_only:
+        report = pages["settings"]
+        (out / "settings.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        return report["viewport"] == [1366, 800] and not report["horizontal_overflow"]
     page.get_by_role("button", name="Close settings").click()
     for i, (label, character) in enumerate([("Child A", "Vimrel"), ("Child B", "")], 1):
         get("player-label-input").fill(label)
@@ -153,6 +160,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--settings-only", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
@@ -161,7 +169,7 @@ def main() -> None:
             page = browser.new_page(
                 base_url=f"http://127.0.0.1:{args.port}", viewport={"width": 1366, "height": 800}
             )
-            passed = walk(page, args.out)
+            passed = walk(page, args.out, args.settings_only)
         finally:
             browser.close()
     raise SystemExit(0 if passed else 1)

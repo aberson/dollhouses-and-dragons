@@ -775,6 +775,41 @@ describe("Play page", () => {
     expect(calls.filter(c => c.method === "POST")).toHaveLength(0);
   });
 
+  it("saves picture style independently and preserves a refused draft", async () => {
+    const snapshot = settings();
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, playingView()),
+      "GET /api/settings": () => json(200, snapshot),
+      "PUT /api/settings": call => {
+        const { picture_style } = call.body as { picture_style: string };
+        if (picture_style === "Refused") return apiError(422, "out_of_range", {}, "Style exceeds its limit");
+        snapshot.values.picture_style = picture_style;
+        return json(200, { values: snapshot.values });
+      },
+    }));
+    render(<ParentApp />);
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const style = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Picture style" });
+    expect(style.value).toBe("Soft watercolor");
+    expect(screen.getByText("Always added: Kind creatures only.")).toBeTruthy();
+    await userEvent.clear(style);
+    await userEvent.type(style, "Gouache");
+    expect(screen.getByText("7 / 400 characters")).toBeTruthy();
+    await userEvent.click(screen.getByText("Save style"));
+    await screen.findByText("Picture style saved.");
+    expect(style.value).toBe("Gouache");
+    await userEvent.click(screen.getByText("Use the built-in style"));
+    await waitFor(() => expect(style.value).toBe("Soft watercolor"));
+    await userEvent.clear(style);
+    await userEvent.type(style, "Refused");
+    await userEvent.click(screen.getByText("Save style"));
+    await screen.findByText(/Style exceeds its limit/);
+    expect(style.value).toBe("Refused");
+    expect(bodies(calls, "PUT", "/api/settings")).toEqual([
+      { picture_style: "Gouache" }, { picture_style: "" }, { picture_style: "Refused" },
+    ]);
+  });
+
   it("keeps the microphone off when listening was not enabled for this session", async () => {
     const view = playingView();
     view.session.options.whisper = false;

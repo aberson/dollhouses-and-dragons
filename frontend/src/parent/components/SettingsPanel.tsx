@@ -23,10 +23,14 @@ interface Model {
 }
 
 export interface SettingsValues extends Record<NumberField, number>, Record<PauseField, boolean> {
+  picture_style: string;
   text_models: Record<Task, Model>;
 }
 
 export interface SettingsSnapshot {
+  picture_style_default: string;
+  picture_style_safety: string;
+  picture_style_max: number;
   values: SettingsValues;
   limits: Record<NumberField, { min: number; max: number; default: number }>;
   text_model_choices: (Model & { label: string })[];
@@ -50,6 +54,18 @@ export function SettingsPanel({
   const [numbers, setNumbers] = useState<Partial<Record<NumberField, number>>>({});
   const [models, setModels] = useState<Partial<Record<Task, Model>>>({});
   const [feedback, setFeedback] = useState("");
+
+  const [styleDraft, setStyleDraft] = useState<string | null>(null);
+  const [styleFeedback, setStyleFeedback] = useState("");
+  const style = styleDraft ?? (snapshot.values.picture_style || snapshot.picture_style_default);
+
+  async function saveStyle(value: string): Promise<void> {
+    setStyleFeedback("");
+    if (await onSave({ picture_style: value })) {
+      setStyleDraft(null);
+      setStyleFeedback("Picture style saved.");
+    }
+  }
 
   async function save(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -79,6 +95,18 @@ export function SettingsPanel({
             </div>
           );
         })}
+      </fieldset>
+      <fieldset className="picture-style" disabled={busy}>
+        <legend>Picture style</legend>
+        <textarea aria-label="Picture style" rows={3} value={style}
+          onChange={(event) => { setStyleDraft(event.target.value); setStyleFeedback(""); }} />
+        <small>{Array.from(style).length} / {snapshot.picture_style_max} characters</small>
+        <div>
+          <button type="button" onClick={() => void saveStyle(style)}>Save style</button>
+          <button type="button" onClick={() => void saveStyle("")}>Use the built-in style</button>
+        </div>
+        <small>Always added: {snapshot.picture_style_safety}</small>
+        {styleFeedback && <p role="status">{styleFeedback}</p>}
       </fieldset>
       <fieldset disabled={busy}>
         <legend>Pause controls</legend>

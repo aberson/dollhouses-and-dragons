@@ -97,6 +97,7 @@ IMAGE_JPEG_QUALITY: Final = 85
 MAX_SOURCE_IMAGE_PIXELS: Final = 40_000_000
 MAX_SOURCE_IMAGE_BYTES: Final = 40 * 1024 * 1024
 # The longest picture prompt sent to the tool (style rules and output rule included).
+MAX_PICTURE_STYLE_CHARS: Final = 400
 MAX_IMAGE_PROMPT_CHARS: Final = 2000
 # At shutdown, how long to wait for running picture jobs to stop after their tools are killed.
 IMAGE_JOB_SHUTDOWN_GRACE_S: Final = 20.0

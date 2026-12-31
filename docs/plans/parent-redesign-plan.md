@@ -379,6 +379,13 @@ non-zero when a watched element moved.
 - **Produces:** Shared parent styling from PIN setup through session end, selectable campaign cards, a compact session form, player cards with avatar review and pairing codes, a fixed Start bar and a Settings overlay.
 - **Evidence:** Run `check_setup_lobby.py` beside `check_layout.py`, each against a fresh demo server. The measurements and screenshot directory are under `docs/parent-redesign/evidence/step-32b/`.
 
+### Step 32c: Edit the picture style in Settings
+
+- **Type:** code
+- **Status:** DONE (2026-12-31)
+- **Produces:** A parent-only style shared by scene pictures, prepared pictures and avatars. Saving or restoring the built-in style takes effect on the next picture request. The safety and output rules stay fixed.
+- **Evidence:** Run `check_setup_lobby.py --settings-only` against a fresh demo server. The Settings overlay measurements and local screenshots are under `docs/parent-redesign/evidence/step-32c/`.
+
 ### Step 33: Home screen
 - **Problem:** A returning parent cannot see what happened last time and must rebuild the session from an empty form (P2, P12).
 - **Type:** code

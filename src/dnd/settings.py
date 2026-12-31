@@ -21,6 +21,7 @@ def settings_values(
     interval = options.get("picture_interval_s", limits["default"])
     values.update(
         picture_interval_s=min(limits["max"], max(limits["min"], interval)),
+        picture_style="",
         pictures_paused=True,
         suggestions_paused=False,
         mic_paused=False,

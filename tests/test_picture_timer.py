@@ -39,8 +39,10 @@ def test_timer_starts_only_when_playing(pacing, parent):
     tick(0)
     tick(29)
     assert queue.provider.prompts == []
+    parent.put("/api/settings", json={"picture_style": "Soft pastels"}).raise_for_status()
     tick(1)
     assert len(queue.provider.prompts) == 1
+    assert '"Soft pastels"' in queue.provider.prompts[0]
     assert _state(parent)["pending_images"][0]["origin"] == "timer"
 
 
@@ -134,8 +136,10 @@ def test_each_subject_change_waits_a_full_interval_then_requests_once(pacing, pa
     tick(0)
     tick(59)
     assert len(queue.provider.prompts) == 0
+    parent.put("/api/settings", json={"picture_style": "Soft pastels"}).raise_for_status()
     tick(1)
     assert len(queue.provider.prompts) == 1
+    assert '"Soft pastels"' in queue.provider.prompts[0]
     if changed == "character":
         parent.post(
             f"/api/sessions/{sid}/players/p1/character", json={"character_name": "Brumplefin"}

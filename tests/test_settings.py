@@ -7,6 +7,14 @@ from helpers import local_client, make_app, open_session
 
 def test_settings_defaults_choices_and_persistence(client, settings, authorize):
     body = client.get("/api/settings").json()
+    assert body["picture_style_default"] == (
+        "a bright, gentle, friendly children's storybook illustration for young children"
+    )
+    assert body["picture_style_safety"] == (
+        "Nothing scary, violent, gloomy or sad; any creature looks silly and kind. "
+        "No words, letters or numbers anywhere in the picture."
+    )
+    assert body["picture_style_max"] == 400
     assert body["limits"] == {
         "suggest_interval_s": {"min": 30, "max": 600, "default": 60},
         "drip_interval_s": {"min": 5, "max": 120, "default": 15},
@@ -20,6 +28,7 @@ def test_settings_defaults_choices_and_persistence(client, settings, authorize):
         "picture_interval_s": 300,
         "suggestions_paused": False,
         "pictures_paused": True,
+        "picture_style": "",
         "mic_paused": False,
         "text_models": {
             "suggest": {"provider": "claude", "model": "haiku"},

@@ -1,6 +1,10 @@
 export function settings() {
   return {
+    picture_style_default: "Soft watercolor",
+    picture_style_safety: "Kind creatures only.",
+    picture_style_max: 400,
     values: {
+      picture_style: "",
       suggest_interval_s: 55, drip_interval_s: 12, picture_interval_s: 90, suggestions_per_call: 3,
       suggestions_paused: false, pictures_paused: false, mic_paused: false,
       text_models: {
