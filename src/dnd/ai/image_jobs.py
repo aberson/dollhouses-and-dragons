@@ -536,7 +536,9 @@ class ImageJobQueue:
 
         def decide(state: GameState) -> Sequence[tuple[str, object]]:
             if (
-                state.last_picture_subject == state.picture_subject()
+                not state.scene["title"].strip()
+                or state.encounter is not None
+                or state.last_picture_subject == state.picture_subject()
                 or any(job["purpose"] == "scene" for job in state.jobs.values())
                 or len(state.open_jobs) >= self.max_open
             ):

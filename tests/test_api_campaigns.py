@@ -59,7 +59,7 @@ def test_create_campaign_and_session_makes_the_folders(
         "whisper": True,
         "players": 2,
         "view_mode": "per-child",
-        "picture_interval_s": 60,
+        "picture_interval_s": 300,
         "seed": None,
     }
 

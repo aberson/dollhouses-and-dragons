@@ -21,13 +21,13 @@ def settings_values(
     interval = options.get("picture_interval_s", limits["default"])
     values.update(
         picture_interval_s=min(limits["max"], max(limits["min"], interval)),
-        pictures_paused=False,
+        pictures_paused=True,
         suggestions_paused=False,
         mic_paused=False,
     )
     columns = {name: name for name in values}
-    if key:
-        columns["picture_interval_s"] = "/".join((*key, "picture_interval_s"))
+    for field in ("picture_interval_s", "pictures_paused"):
+        columns[field] = "/".join((*key, field)) if key else f"no-session/{field}"
     models = dict(TEXT_DEFAULTS)
     with closing(connect(db_path(paths.data_dir))) as db, db:
         if changes:

@@ -89,7 +89,7 @@ describe("optionsFromForm", () => {
       whisper: true,
       players: 2,
       view_mode: "per-child",
-      picture_interval_s: 60,
+      picture_interval_s: 300,
     });
   });
 

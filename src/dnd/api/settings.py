@@ -43,7 +43,6 @@ def get_settings(engine: EngineDep) -> dict[str, Any]:
 
 @router.put("")
 async def put_settings(engine: EngineDep, body: ParentSettings, request: Request) -> dict[str, Any]:
-    interval = body.picture_interval_s
     changes = body.model_dump(exclude_none=True)
     for name, limits in SETTING_LIMITS.items():
         if name in changes and not limits["min"] <= changes[name] <= limits["max"]:
@@ -56,8 +55,9 @@ async def put_settings(engine: EngineDep, body: ParentSettings, request: Request
             raise AppError("Unknown task or model selection", code="invalid_model", status=422)
     # Each new session starts from its own interval option.
     session = await asyncio.to_thread(engine.current_session_snapshot)
-    if interval is not None and session is None:
-        raise AppError("Open a session to set its interval", code="no_open_session", status=409)
+    session_setting = body.picture_interval_s is not None or body.pictures_paused is not None
+    if session_setting and session is None:
+        raise AppError("Open a session to set picture timing", code="no_open_session", status=409)
     suggester = request.app.state.suggester
     async with suggester.lock:
         values, _ = await asyncio.to_thread(settings_values, engine.paths, session, changes)

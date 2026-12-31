@@ -201,7 +201,7 @@ export function PendingPictures(props: PendingPicturesProps): JSX.Element {
   );
 }
 
-export function NewPicture({ api, sessionId, onChanged }: Pick<PendingPicturesProps, "api" | "sessionId" | "onChanged">): JSX.Element {
+export function NewPicture({ api, sessionId, onChanged, offerScene = false }: Pick<PendingPicturesProps, "api" | "sessionId" | "onChanged"> & { offerScene?: boolean }): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -219,6 +219,7 @@ export function NewPicture({ api, sessionId, onChanged }: Pick<PendingPicturesPr
   }
 
   return <>
+      {offerScene && <button disabled={busy} onClick={() => void pictureNow()}>Make a picture of this</button>}
       <button
         type="button"
         data-testid="picture-now"

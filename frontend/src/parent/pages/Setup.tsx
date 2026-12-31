@@ -19,7 +19,7 @@ import type {
 // Mirrors src/dnd/config.py MIN_PLAYERS / MAX_PLAYERS / DEFAULT_PICTURE_INTERVAL_S.
 export const MIN_PLAYERS = 1;
 export const MAX_PLAYERS = 8;
-export const DEFAULT_PICTURE_INTERVAL_S = 60;
+export const DEFAULT_PICTURE_INTERVAL_S = 300;
 const SEED_MAX = 200;
 const NAME_MAX = 100;
 

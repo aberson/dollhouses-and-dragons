@@ -638,7 +638,7 @@ def test_c12_concurrent_creates_open_only_one(engine: Engine) -> None:
 
 def test_c13_defaults_and_valid_seed() -> None:
     options = _options(seed={"setting": "castle", "difficulty": "tricky", "creature": "a goose"})
-    assert options.picture_interval_s == 60
+    assert options.picture_interval_s == 300
     assert options.seed is not None and options.seed.difficulty == "tricky"
     for players in (1, 8):
         assert _options(players=players).players == players

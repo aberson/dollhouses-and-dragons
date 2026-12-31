@@ -84,7 +84,7 @@ export function SettingsPanel({
         <legend>Pause controls</legend>
         {(Object.keys(pauseFields) as PauseField[]).map((key) => (
           <div key={key}>
-            <label><input type="checkbox" checked={snapshot.values[key]}
+            <label><input type="checkbox" disabled={key === "pictures_paused" && !sessionOpen} checked={snapshot.values[key]}
               onChange={(event) => onPause(key, event.target.checked)} />
               {pauseFields[key]}
             </label>

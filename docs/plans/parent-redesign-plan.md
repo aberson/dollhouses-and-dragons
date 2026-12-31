@@ -318,6 +318,7 @@ non-zero when a watched element moved.
 ### Step 29: Pictures are made when asked
 - **Problem:** The picture timer makes pictures nobody asked for, during turns and before any scene exists (PR5, issue #17).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `src/dnd/settings.py`, `src/dnd/ai/image_jobs.py`, `src/dnd/api/settings.py`, `frontend/src/parent/play/WaitingTray.tsx`, `frontend/src/parent/play/NowBar.tsx`, `frontend/src/parent/components/SettingsPanel.tsx`, `tests/test_picture_timer.py`, `tests/test_settings.py`, `scripts/smoke_real.py`

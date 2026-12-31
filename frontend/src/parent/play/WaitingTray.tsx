@@ -30,16 +30,16 @@ export function WaitingTray({ api, view, children }: Props) {
       .catch(() => {});
     return () => controller.abort();
   }, [api, view.session.id, view.state.version]);
-  async function change(label: keyof typeof paceSettings) {
+  async function change(patch: Partial<SettingsValues>) {
     setBusy(true);
     setError("");
     try {
       const result = await api.request<{ values: SettingsValues }>("/api/settings", {
-        method: "PUT", body: JSON.stringify(paceSettings[label]),
+        method: "PUT", body: JSON.stringify(patch),
       });
       setValues(result.values);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update idea pace.");
+      setError(err instanceof Error ? err.message : "Could not update pacing.");
     } finally {
       setBusy(false);
     }
@@ -53,8 +53,14 @@ export function WaitingTray({ api, view, children }: Props) {
         const active = label === "Off" ? values?.suggestions_paused :
           values && !values.suggestions_paused && values.suggest_interval_s === preset.suggest_interval_s &&
             values.drip_interval_s === preset.drip_interval_s;
-        return <button key={label} aria-pressed={!!active} onClick={() => void change(label)}>{label}</button>;
+        return <button key={label} aria-pressed={!!active} onClick={() => void change(preset)}>{label}</button>;
       })}
+    </fieldset>
+    <fieldset disabled={busy || !values}><legend>Pictures</legend>
+      <button aria-pressed={values?.pictures_paused ?? true} onClick={() => void change({ pictures_paused: true })}>When I ask</button>
+      <button aria-pressed={values?.pictures_paused === false} onClick={() => void change({ pictures_paused: false })}>
+        Every {(values?.picture_interval_s ?? view.session.options.picture_interval_s) / 60} min
+      </button>
     </fieldset>
     {error && <p role="alert">{error}</p>}
     <SteerBox api={api} sessionId={view.session.id} latestIdea={view.suggestions[view.suggestions.length - 1]?.id} />

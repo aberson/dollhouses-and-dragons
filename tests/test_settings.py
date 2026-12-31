@@ -11,15 +11,15 @@ def test_settings_defaults_choices_and_persistence(client, settings, authorize):
         "suggest_interval_s": {"min": 30, "max": 600, "default": 60},
         "drip_interval_s": {"min": 5, "max": 120, "default": 15},
         "suggestions_per_call": {"min": 1, "max": 6, "default": 4},
-        "picture_interval_s": {"min": 30, "max": 900, "default": 60},
+        "picture_interval_s": {"min": 30, "max": 900, "default": 300},
     }
     assert body["values"] == {
         "suggest_interval_s": 60,
         "drip_interval_s": 15,
         "suggestions_per_call": 4,
-        "picture_interval_s": 60,
+        "picture_interval_s": 300,
         "suggestions_paused": False,
-        "pictures_paused": False,
+        "pictures_paused": True,
         "mic_paused": False,
         "text_models": {
             "suggest": {"provider": "claude", "model": "haiku"},

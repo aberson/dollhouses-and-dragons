@@ -97,12 +97,13 @@ it("retains edits on a failed save and protects the session-only picture interva
   await user.click(screen.getByRole("button", { name: "Settings" }));
   const picture = await screen.findByRole<HTMLInputElement>("slider", { name: "Seconds between pictures" });
   expect(picture.disabled).toBe(true);
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Pause pictures" }).disabled).toBe(true);
   await user.click(screen.getByLabelText("Pause pictures"));
   await user.click(screen.getByLabelText("Pause microphone"));
   await user.selectOptions(screen.getByLabelText("Summary model"), "codex/test-small");
   await user.click(screen.getByRole("button", { name: "Save settings" }));
   expect(callsTo(calls, "PUT", "/api/settings").map((call) => call.body)).toEqual([
-    { pictures_paused: true }, { mic_paused: true },
+    { mic_paused: true },
     { text_models: { summary: { provider: "codex", model: "test-small" } } },
   ]);
   expect(screen.getByRole("alert").textContent).toContain("save_unavailable");

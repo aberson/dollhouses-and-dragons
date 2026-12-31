@@ -224,6 +224,33 @@ describe("Pictures on the Play page", () => {
     expect(callsTo(calls, "POST", show)).toHaveLength(1);
   });
 
+  it("offers to make or show the matching scene picture after a scene change", async () => {
+    const current = view([], IMG_A);
+    current.state.scene.title = "Vimrel";
+    const entries = [IMG_A, IMG_B].map((id, i) => ({
+      shelf_id: id, title: i ? "Rilvor" : "Vimrel", created_at: "2026-01-01T00:00:00Z", url: FILES + "/" + id,
+    }));
+    const show = `/api/sessions/session-001/shelf/${IMG_B}/show`;
+    const calls = fakeServer(routes({
+      "GET /api/sessions/current": () => json(200, current),
+      "GET /api/campaigns/adventure-1/shelf": () => json(200, entries),
+      ["GET " + FILES + "/" + IMG_A]: () => picture(),
+      ["GET " + FILES + "/" + IMG_B]: () => picture(),
+      ["POST " + show]: () => json(200, { version: 12 }),
+    }));
+    render(<ParentApp />);
+    await screen.findByRole("button", { name: "Show Vimrel" });
+    ready();
+    current.state.scene.title = "Pevrin";
+    envelope("session.state", { version: ++current.state.version });
+    await screen.findByRole("button", { name: "Make a picture of this" });
+    current.state.scene.title = "Rilvor";
+    envelope("session.state", { version: ++current.state.version });
+    await userEvent.click(await screen.findByRole("button", { name: "Show the matching picture" }));
+    expect(callsTo(calls, "POST", show)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Make a picture of this" })).toBeNull();
+  });
+
   it("explains a full queue", async () => {
     fakeServer(
       routes({

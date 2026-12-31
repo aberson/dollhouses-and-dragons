@@ -115,6 +115,7 @@ def cycle(root: Path, fake: bool, timings: list[str]) -> None:
             raise RuntimeError("Timed out waiting for a valid released suggestion")
         call("POST", base + f"/suggestions/{cards[0]['id']}/approve")
         call("PUT", "/settings", {"suggestions_paused": True})
+        call("PUT", "/settings", {"pictures_paused": False})
         started = time.monotonic()
         response = client.post("/api" + base + "/images/request")
         require(response.status_code == 202, "Picture request was not accepted")

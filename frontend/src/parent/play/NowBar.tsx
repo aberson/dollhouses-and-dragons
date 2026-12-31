@@ -13,6 +13,9 @@ export function NowBar({ api, view, onChanged }: Props) {
   const { state } = view;
   const [pictures, setPictures] = useState<ShelfPicture[]>([]);
   const picture = pictures.find(p => p.shelf_id === state.main_image_id);
+  const scene = state.scene.title.trim().toLowerCase();
+  const mismatch = !!scene && picture?.title.trim().toLowerCase() !== scene;
+  const match = mismatch ? pictures.find(p => p.title.trim().toLowerCase() === scene) : undefined;
   const [undoBusy, setUndoBusy] = useState(false);
   const [undoError, setUndoError] = useState("");
   async function undo(): Promise<void> {
@@ -43,9 +46,9 @@ export function NowBar({ api, view, onChanged }: Props) {
       <p>{state.activity.title}</p>
       <p>{picture && picture.title !== state.scene.title ? "Picture is still " : "Picture showing: "}
         {picture?.title ?? (state.main_image_id ? "Untitled picture" : "none")}</p>
-      <NewPicture api={api} sessionId={view.session.id} onChanged={onChanged} />
+      <NewPicture offerScene={mismatch && !match} api={api} sessionId={view.session.id} onChanged={onChanged} />
       <ShelfStrip onPictures={setPictures} api={api} campaignId={view.campaign.id} sessionId={view.session.id}
-        sceneTitle={state.scene.title} mainImageId={state.main_image_id} version={state.version} onChanged={onChanged} />
+        matchingId={match?.shelf_id} sceneTitle={state.scene.title} mainImageId={state.main_image_id} version={state.version} onChanged={onChanged} />
     </div>
     <div><h2>Buttons up</h2>
       <ButtonsUp key={state.action_set?.id ?? "none"} api={api} sessionId={view.session.id}
