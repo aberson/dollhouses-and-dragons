@@ -21,31 +21,82 @@ import itertools
 import json
 import os
 import threading
-import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import uvicorn
 
+
+def _card(kind: str, title: str, detail: str, choices: list[str] | None = None) -> dict[str, Any]:
+    return {"kind": kind, "title": title, "detail": detail, "choices": choices, "seat": None}
+
+
 PLAY_BATCHES: list[list[dict[str, Any]]] = [
     [
-        {"kind": "scene", "title": "The Jellybean Bridge", "detail": "A wobbly bridge made of giant jellybeans crosses a fizzy lemonade river.", "choices": None, "seat": None},
-        {"kind": "npc", "title": "Bramble the Snail", "detail": "A very slow, very polite snail who guards the bridge and loves riddles.", "choices": None, "seat": None},
-        {"kind": "action_set", "title": "How do you cross the bridge?", "detail": "The bridge wobbles when anyone steps on it.", "choices": ["Tiptoe across", "Bounce across", "Ask the snail"], "seat": None},
-        {"kind": "activity", "title": "Answer the snail's riddle", "detail": "Bramble asks: what has a shell and carries its house?", "choices": None, "seat": None},
+        _card(
+            "scene",
+            "The Jellybean Bridge",
+            "A wobbly bridge made of giant jellybeans crosses a fizzy lemonade river.",
+        ),
+        _card(
+            "npc",
+            "Bramble the Snail",
+            "A very slow, very polite snail who guards the bridge and loves riddles.",
+        ),
+        _card(
+            "action_set",
+            "How do you cross the bridge?",
+            "The bridge wobbles when anyone steps on it.",
+            ["Tiptoe across", "Bounce across", "Ask the snail"],
+        ),
+        _card(
+            "activity",
+            "Answer the snail's riddle",
+            "Bramble asks: what has a shell and carries its house?",
+        ),
     ],
     [
-        {"kind": "enemy", "title": "Grumble the Sock Goblin", "detail": "A silly goblin who steals left socks and giggles when tickled.", "choices": None, "seat": None},
-        {"kind": "action_set", "title": "The goblin has your sock! What now?", "detail": "Grumble waves the sock and dances.", "choices": ["Tickle him", "Offer a trade", "Sing a song", "Sneak behind"], "seat": None},
-        {"kind": "scene", "title": "The Pillow Fort Castle", "detail": "Towers of pillows with a blanket drawbridge and a moat of marbles.", "choices": None, "seat": None},
-        {"kind": "activity", "title": "Build a sock catapult", "detail": "Use spoons and rubber bands to launch socks over the wall.", "choices": None, "seat": None},
+        _card(
+            "enemy",
+            "Grumble the Sock Goblin",
+            "A silly goblin who steals left socks and giggles when tickled.",
+        ),
+        _card(
+            "action_set",
+            "The goblin has your sock! What now?",
+            "Grumble waves the sock and dances.",
+            ["Tickle him", "Offer a trade", "Sing a song", "Sneak behind"],
+        ),
+        _card(
+            "scene",
+            "The Pillow Fort Castle",
+            "Towers of pillows with a blanket drawbridge and a moat of marbles.",
+        ),
+        _card(
+            "activity",
+            "Build a sock catapult",
+            "Use spoons and rubber bands to launch socks over the wall.",
+        ),
     ],
     [
-        {"kind": "npc", "title": "Queen Marmalade", "detail": "A cat in a paper crown who rules the pillow fort and wants a nap.", "choices": None, "seat": None},
-        {"kind": "action_set", "title": "The queen is sleepy. What do you do?", "detail": "She yawns on her throne.", "choices": ["Sing a lullaby", "Bring her milk"], "seat": None},
-        {"kind": "scene", "title": "The Glow-worm Cave", "detail": "A cave lit by friendly glow-worms that hum little tunes.", "choices": None, "seat": None},
-        {"kind": "activity", "title": "Follow the humming", "detail": "The glow-worms hum louder near the hidden door.", "choices": None, "seat": None},
+        _card(
+            "npc",
+            "Queen Marmalade",
+            "A cat in a paper crown who rules the pillow fort and wants a nap.",
+        ),
+        _card(
+            "action_set",
+            "The queen is sleepy. What do you do?",
+            "She yawns on her throne.",
+            ["Sing a lullaby", "Bring her milk"],
+        ),
+        _card(
+            "scene",
+            "The Glow-worm Cave",
+            "A cave lit by friendly glow-worms that hum little tunes.",
+        ),
+        _card("activity", "Follow the humming", "The glow-worms hum louder near the hidden door."),
     ],
 ]
 CHARACTER_NAMES = [
@@ -76,7 +127,13 @@ class DemoTextProvider:
             )
         if "Allowed kinds for this session: character." in prompt:
             rows = [
-                {"kind": "character", "title": name, "detail": detail, "choices": None, "seat": f"p{i + 1}"}
+                {
+                    "kind": "character",
+                    "title": name,
+                    "detail": detail,
+                    "choices": None,
+                    "seat": f"p{i + 1}",
+                }
                 for i, (name, detail) in enumerate(CHARACTER_NAMES)
             ]
             return json.dumps({"suggestions": rows})
@@ -126,8 +183,14 @@ def main() -> None:
         image_provider=SlowImages(),  # type: ignore[arg-type]
         text_providers={"claude": text, "codex": text},  # type: ignore[dict-item]
     )
-    uvicorn.run(app, host="127.0.0.1", port=args.port, workers=1, proxy_headers=False,
-                ws_max_size=WS_MAX_SIZE_BYTES)
+    uvicorn.run(
+        app,
+        host="127.0.0.1",
+        port=args.port,
+        workers=1,
+        proxy_headers=False,
+        ws_max_size=WS_MAX_SIZE_BYTES,
+    )
 
 
 if __name__ == "__main__":
