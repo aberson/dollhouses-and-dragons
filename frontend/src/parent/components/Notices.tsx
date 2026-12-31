@@ -11,6 +11,7 @@ export const MAX_NOTICES = 5;
 
 export interface NoticeItem extends NoticePayload {
   id: number;
+  count?: number;
 }
 
 // A `notices` payload as sent by the server, or null when it is not one.
@@ -30,7 +31,10 @@ export function parseNotice(payload: Record<string, unknown>): NoticePayload | n
 
 // The list with `notice` added, newest last, at most MAX_NOTICES.
 export function addNotice(list: NoticeItem[], notice: NoticeItem): NoticeItem[] {
-  return [...list, notice].slice(-MAX_NOTICES);
+  const same = list.find(item => item.message === notice.message && item.source === notice.source &&
+    item.level === notice.level);
+  if (!same) return [...list, notice].slice(-MAX_NOTICES);
+  return [...list.filter(item => item.id !== same.id), { ...same, count: (same.count ?? 1) + 1 }];
 }
 
 export interface NoticesProps {
@@ -64,7 +68,7 @@ export function Notices(props: NoticesProps): JSX.Element | null {
             gap: 8,
           }}
         >
-          <span>{n.message}</span>
+          <span>{n.message}{n.count && <strong> ({n.count})</strong>}</span>
           <button type="button" aria-label="Dismiss notice" onClick={() => onDismiss(n.id)}>
             Dismiss
           </button>

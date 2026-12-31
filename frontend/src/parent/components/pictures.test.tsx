@@ -313,6 +313,31 @@ describe("Pictures on the Play page", () => {
 });
 
 describe("Notices", () => {
+  it("counts identical notices and clears them when the session changes or closes", async () => {
+    let current: ParentView | null = view();
+    fakeServer(routes({
+      "GET /api/sessions/current": () => current ? json(200, current) : apiError(404, "no_open_session"),
+      "GET /api/campaigns": () => json(200, []),
+    }));
+    render(<ParentApp />);
+    await screen.findByTestId("play-page");
+    ready();
+    const message = { level: "warn", source: "text", message: "No ideas came through." };
+    envelope("notices", message);
+    envelope("notices", message);
+    expect(screen.getAllByTestId("notice")).toHaveLength(1);
+    expect(screen.getByTestId("notice").textContent).toContain("No ideas came through. (2)");
+    current.session.id = "session-002";
+    envelope("session.state", { version: 10 });
+    await waitFor(() => expect(screen.queryByTestId("notice")).toBeNull());
+    envelope("notices", message);
+    expect(screen.getByTestId("notice").textContent).not.toContain("(2)");
+    current = null;
+    envelope("session.state", { version: 11 });
+    await screen.findByTestId("setup-page");
+    expect(screen.queryByTestId("notice")).toBeNull();
+  });
+
   it("lists a picture-failure notice from the WebSocket and dismisses it", async () => {
     fakeServer(routes({ "GET /api/sessions/current": () => json(200, view()) }));
     const user = userEvent.setup();

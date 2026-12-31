@@ -285,6 +285,7 @@ non-zero when a watched element moved.
 ### Step 26: Idea problems are reported once and plainly
 - **Problem:** "Could not use the text provider's suggestions" appears even when the other ideas in the batch were used, stacks, and outlives the session (F9).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `src/dnd/ai/suggester.py`, `frontend/src/parent/components/Notices.tsx`, `frontend/src/parent/App.tsx`, `tests/test_suggester.py`, `frontend/src/parent/App.test.tsx`

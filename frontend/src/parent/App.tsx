@@ -131,6 +131,7 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   const page: SessionPage = view === undefined && error !== null ? "error" : pageFor(view);
   const heard = useTranscript(api, page === "play" && view?.session.options.whisper ? view.session.id : undefined, reloads + transcriptRevision);
   const sessionKey = view ? view.campaign.id + "/" + view.session.id : "setup";
+  useEffect(() => { setNotices([]); }, [sessionKey]);
   const banner = (
     <>
       {page !== "play" && <TopBar key={sessionKey} api={api} sessionOpen={!!view}

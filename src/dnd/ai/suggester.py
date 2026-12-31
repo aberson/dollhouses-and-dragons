@@ -168,7 +168,7 @@ class Suggester:
             {
                 "level": "warn",
                 "source": "text",
-                "message": "Could not use the text provider's suggestions.",
+                "message": "No ideas came through. Try asking for an idea again.",
             },
         )
 
@@ -191,9 +191,9 @@ class Suggester:
                 try:
                     reply = self.job.result()
                     if not self.cancel.is_set():
-                        cards, invalid = parse_batch(reply, self.batch_limit, state)
+                        cards, _ = parse_batch(reply, self.batch_limit, state)
                         self.queue.extend(cards)
-                        if invalid:
+                        if not cards:
                             self.notice(key)
                 except Exception:
                     if not self.cancel.is_set():

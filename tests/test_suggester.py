@@ -254,7 +254,12 @@ def test_approval_applies_each_remaining_kind(game, kind, event):
 
 @pytest.mark.parametrize(
     "reply",
-    ["bad output", json.dumps([card("unlisted")]), json.dumps([card("character", seat="p1")])],
+    [
+        "bad output",
+        "[]",
+        json.dumps([card("unlisted")]),
+        json.dumps([card("character", seat="p1")]),
+    ],
 )
 def test_invalid_reply_dropped_with_notice(game, reply):
     game.play()
@@ -264,8 +269,36 @@ def test_invalid_reply_dropped_with_notice(game, reply):
         game.advance(0)
         msg = ws.receive_json()
         assert msg["topic"] == "notices"
+        assert msg["payload"]["message"] == "No ideas came through. Try asking for an idea again."
         assert (msg["payload"]["source"], msg["payload"]["level"]) == ("text", "warn")
     assert game.visible() == []
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_partial_batch_is_quiet_and_failed_call_warns_once(game, monkeypatch, failure):
+    game.play()
+    game.put(suggestions_per_call=4)
+    messages = []
+    monkeypatch.setattr(game.ai, "notice", messages.append)
+    game.claude.reply = json.dumps([card(title=t) for t in ("Zim", "Lir", "Vem")] + [card("bad")])
+    if failure:
+
+        def unavailable(*args):
+            raise RuntimeError("unavailable")
+
+        monkeypatch.setattr(game.claude, "generate", unavailable)
+    game.client.post(game.base + "/suggest-now").raise_for_status()
+    if failure:
+        with pytest.raises(RuntimeError, match="unavailable"):
+            game.advance(0)
+    for delay in (0, 15, 15):
+        game.advance(delay)
+    if failure:
+        assert messages == [(game.cid, game.sid)]
+        assert game.visible() == []
+    else:
+        assert messages == []
+        assert [c["title"] for c in game.visible()] == ["Zim", "Lir", "Vem"]
 
 
 @pytest.mark.parametrize(
