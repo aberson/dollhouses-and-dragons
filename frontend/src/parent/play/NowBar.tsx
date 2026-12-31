@@ -2,11 +2,14 @@ import type { ApiClient } from "../../shared/api";
 import type { ParentView, ShelfPicture } from "../../shared/types";
 import { ChildMirror } from "./ChildMirror";
 
-interface Props { api: ApiClient; view: ParentView; pictures: ShelfPicture[] }
+import { ButtonsUp } from "./ButtonsUp";
 
-export function NowBar({ api, view, pictures }: Props) {
+interface Props { api: ApiClient; view: ParentView; pictures: ShelfPicture[]; onChanged: () => void }
+
+export function NowBar({ api, view, pictures, onChanged }: Props) {
   const { state } = view;
   const picture = pictures.find(p => p.shelf_id === state.main_image_id);
+  const last = view.rounds[0];
   const actor = state.encounter?.order[state.encounter.index];
   const name = (seat: string) => {
     const player = state.players.find(p => p.seat === seat);
@@ -22,11 +25,15 @@ export function NowBar({ api, view, pictures }: Props) {
       <p>{picture && picture.title !== state.scene.title ? "Picture is still " : "Picture showing: "}
         {picture?.title ?? (state.main_image_id ? "Untitled picture" : "none")}</p>
     </div>
-    <div><h2>Buttons up</h2><strong>{state.action_set?.prompt ?? "No buttons up"}</strong>
-      {state.action_set && <ul>{state.action_set.choices.map((choice, i) =>
-        <li key={i}>{choice} {Object.entries(state.action_set!.picks)
-          .filter(([, index]) => i === index).map(([seat]) => name(seat)).join(", ")}</li>)}</ul>}
+    <div><h2>Buttons up</h2>
+      <ButtonsUp key={state.action_set?.id ?? "none"} api={api} sessionId={view.session.id}
+        actionSet={state.action_set} players={state.players} viewMode={view.session.options.view_mode}
+        onChanged={onChanged} />
+      {last && <p>Just now: {last.prompt} &mdash; {last.outcome ||
+        (last.result === "replaced" ? "Buttons replaced" : "Buttons taken down")}</p>}
     </div>
-    <div><h2>Turn</h2>{actor ? (actor.kind === "seat" ? name(actor.id) : actor.id) : "Free play"}</div>
+    <div><h2>Turn</h2>{actor ? (actor.kind === "seat" ? name(actor.id) : actor.id) : "Free play"}
+      {last?.advanced && actor && <p>Now it is {actor.kind === "seat" ? name(actor.id) : actor.id}'s turn.</p>}
+    </div>
   </section>;
 }

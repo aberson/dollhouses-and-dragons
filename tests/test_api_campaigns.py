@@ -210,6 +210,7 @@ def test_current_session_404_then_parent_view(
         "saved_characters",
         "paired_seats",
         "open_avatar_seats",
+        "rounds",
         "child_views",
         "devices",
     }

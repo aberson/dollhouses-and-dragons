@@ -43,6 +43,7 @@ function makeView(options: Partial<SessionOptions> = {}, players: Player[] = [])
     story_so_far: "",
     saved_characters: [],
     paired_seats: [],
+    rounds: [],
     child_views: {},
     devices: {},
   };
@@ -505,6 +506,8 @@ describe("Play page", () => {
     const view = playingView({
       id: "act-1", prompt: "Cross?", choices: ["Jump", "Climb"], picks: { p2: 0 }, for_seat: null,
     });
+    view.rounds = [{ id: "act-0", prompt: "Cross?", choices: ["Jump", "Climb"], for_seat: null,
+      picks: {}, result: "resolved", outcome: "Jump" }];
     view.suggestions = [{ id: "sug-1", kind: "action_set", title: "Float?", detail: "",
       choices: ["Swim", "Fly"], expires_at: "2099-01-01T00:00:00Z" }];
     const actions = "/api/sessions/session-001/action-sets";
@@ -539,6 +542,33 @@ describe("Play page", () => {
         : { prompt: "Cross?", choices: ["Jump", "Climb"] };
       expect(bodies(calls, "POST", actions)).toEqual([{ ...expected, seen_action_set_id: "act-1", seen_picks: 1, for_seat: "p2" }]);
     }
+  });
+
+  it("resolves a choice in one press and keeps recent rounds after reopening Play", async () => {
+    const shown = { id: "act-1", prompt: "Float?", choices: ["Swim", "Fly"], picks: { p1: 1 }, for_seat: "p1" };
+    const view = playingView(shown);
+    view.state.encounter = { index: 0, order: [{ kind: "seat", id: "p1" }, { kind: "seat", id: "p2" }] };
+    view.rounds = [{ ...shown, id: "act-0", prompt: "Cross?", result: "taken_down", outcome: "" }];
+    const url = "/api/sessions/session-001/action-sets/act-1/resolve";
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, view),
+      ["POST " + url]: () => {
+        view.rounds.unshift({ ...shown, result: "resolved", outcome: "Fly", choice_index: 1, advanced: true });
+        view.state.action_set = null;
+        view.state.encounter!.index = 1;
+        return json(200, { version: 9 });
+      },
+    }));
+    const page = render(<ParentApp />);
+    await userEvent.click(await screen.findByTestId("use-choice-1"));
+    expect(bodies(calls, "POST", url)).toEqual([{ choice_index: 1 }]);
+    expect(await screen.findByText("Now it is Lady Fizz's turn.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("tab", { name: "Turn order" }));
+    expect(screen.getByRole("button", { name: "Next: Captain Pebble" })).toBeTruthy();
+    page.unmount();
+    render(<ParentApp />);
+    expect(await screen.findByText("Again: Float?")).toBeTruthy();
+    expect(screen.getByText("Again: Cross?")).toBeTruthy();
   });
 
   it("confirms again when a pick arrives before the server writes", async () => {
@@ -749,9 +779,7 @@ describe("Play page", () => {
     // Resolve with an outcome (a choice can fill it in).
     const resolve = screen.getByTestId("resolve-action-set") as HTMLButtonElement;
     expect(resolve.disabled).toBe(true);
-    await user.click(screen.getByTestId("use-choice-1"));
-    expect((screen.getByTestId("outcome-input") as HTMLInputElement).value).toBe("Up the tree");
-    await user.type(screen.getByTestId("outcome-input"), ", and they see the sea");
+    await user.type(screen.getByTestId("outcome-input"), "Up the tree, and they see the sea");
     await user.click(resolve);
     expect(await screen.findByTestId("no-action-set")).toBeTruthy();
 
@@ -1019,9 +1047,9 @@ it("builds an ordered encounter, targets the current seat, and returns to free p
   expect(bodies(calls, "POST", actions)).toEqual([
     { seen_action_set_id: null, seen_picks: 0, prompt: "What do you do?", choices: ["Hum", "Hop"], for_seat: "p2", quick: true },
   ]);
-  await userEvent.click(button("Next turn"));
+  await userEvent.click(button("Next: Vemlin"));
   await waitFor(() => expect(target.value).toBe("p1"));
-  await userEvent.click(button("Next turn"));
+  await userEvent.click(button("Next: Zimblet"));
   await waitFor(() => expect(target.value).toBe(""));
   expect(within(panel).getByText("Zimblet", { selector: "strong" })).toBeTruthy();
   expect(target.selectedOptions[0].textContent).toBe("Everyone");

@@ -182,6 +182,19 @@ def test_c11_initial_state() -> None:
     }
 
 
+def test_rounds_retain_the_last_ten_including_older_resolution_events() -> None:
+    script: list[tuple[str, dict[str, Any]]] = []
+    for number in range(12):
+        script.append(("action_set_shown", {"prompt": str(number), "choices": ["Hop", "Hum"]}))
+        script.append(
+            ("action_resolved", {"action_set_id": f"act-{len(script)}", "outcome": "Hop"})
+        )
+    rounds = fold(_events(script)).rounds
+    assert [r["prompt"] for r in rounds] == ["11", "10", "9", "8", "7", "6", "5", "4", "3", "2"]
+    assert rounds[0]["result"] == "resolved"
+    assert rounds[0]["outcome"] == "Hop"
+
+
 def test_session_ended_clears_buttons() -> None:
     script: list[tuple[str, dict[str, Any]]] = [
         ("player_added", {"seat": "p1", "label": "Child A"}),

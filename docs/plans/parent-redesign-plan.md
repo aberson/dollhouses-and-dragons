@@ -252,6 +252,7 @@ non-zero when a watched element moved.
 ### Step 23: Say what happens in one press
 - **Problem:** Finishing a round needs outcome text, the picks are far from the choices, the outcome vanishes, and the turn moves without a word (PR4, F5).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `src/dnd/api/play.py`, `src/dnd/game/state.py`, `src/dnd/game/views.py`, `frontend/src/shared/types.ts`, `frontend/src/parent/play/ButtonsUp.tsx`, `frontend/src/parent/play/NowBar.tsx`, `frontend/src/parent/play/AskBox.tsx`, `frontend/src/parent/components/PicksPanel.tsx`, `frontend/src/parent/components/EncounterPanel.tsx`, `tests/test_play.py`, `tests/test_encounter.py`, `tests/test_state.py`, `frontend/src/parent/pages/pages.test.tsx`, `scripts/smoke_real.py`

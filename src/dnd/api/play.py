@@ -143,7 +143,8 @@ class EncounterBody(BaseModel):
 class ResolveBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    outcome: Annotated[StrictStr, Field(max_length=MAX_OUTCOME_LENGTH)]
+    outcome: Annotated[StrictStr, Field(max_length=MAX_OUTCOME_LENGTH)] = ""
+    choice_index: StrictInt | None = None
 
 
 class PickBody(BaseModel):
@@ -246,13 +247,20 @@ def _current(state: GameState, wanted_id: str) -> dict[str, Any]:
     return current
 
 
-def decide_resolve(state: GameState, wanted_id: str, outcome: str) -> Sequence[tuple[str, object]]:
+def decide_resolve(
+    state: GameState, wanted_id: str, outcome: str, choice_index: int | None = None
+) -> Sequence[tuple[str, object]]:
     require_playing(state)
     shown = _current(state, wanted_id)
     resolution: dict[str, Any] = {"action_set_id": wanted_id, "outcome": outcome}
+    if choice_index is not None:
+        if not 0 <= choice_index < len(shown["choices"]):
+            raise InvalidChoiceError("choose a button on the current set")
+        resolution["choice_index"] = choice_index
+        resolution["outcome"] = outcome or shown["choices"][choice_index]
     events: list[tuple[str, object]] = [("action_resolved", resolution)]
     enc = state.encounter
-    if enc and not shown.get("quick"):
+    if enc and resolution["outcome"] and not shown.get("quick"):
         actor = enc["order"][enc["index"]]
         if actor == {"kind": "seat", "id": shown.get("for_seat")}:
             index = next_turn_index(enc)
@@ -351,10 +359,10 @@ async def post_resolve(
     body: ResolveBody,
     engine: EngineDep,
 ) -> dict[str, int]:
-    outcome = clean_text(body.outcome, "outcome")
+    outcome = clean_text(body.outcome, "outcome", allow_empty=True)
     cid, sid = await asyncio.to_thread(open_session_key, engine, session_id)
     events = await engine.transact(
-        cid, sid, lambda state: decide_resolve(state, wanted_id, outcome)
+        cid, sid, lambda state: decide_resolve(state, wanted_id, outcome, body.choice_index)
     )
     return {"version": events[-1].seq}
 

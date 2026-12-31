@@ -19,7 +19,6 @@ import type { ShowButtons } from "../play/AskBox";
 import { AskBox, seatName } from "../play/AskBox";
 import { TurnOrderTab } from "../play/TurnOrderTab";
 import { PendingPictures } from "../components/PendingPictures";
-import { PicksPanel } from "../components/PicksPanel";
 import { StoryTab } from "../play/StoryTab";
 import { SteerBox } from "../components/SteerBox";
 import { SuggestionStrip } from "../components/SuggestionStrip";
@@ -38,12 +37,8 @@ export function Play(props: PlayProps): JSX.Element {
   const [tab, setTab] = useState("Story");
   const [pictures, setPictures] = useState<ShelfPicture[]>([]);
   const [replacement, setReplacement] = useState<{ show: ShowButtons; staleView?: ParentView } | null>(null);
-  const [recent, setRecent] = useState<{ id: string; prompt: string; choices: string[] }[]>([]);
+  const recent = view.rounds.slice(0, 2);
   const shown = state.action_set;
-  useEffect(() => {
-    if (shown) setRecent(previous => previous[0]?.id === shown.id ? previous :
-      [{ id: shown.id, prompt: shown.prompt, choices: shown.choices }, ...previous].slice(0, 2));
-  }, [shown]);
   const pickers = Object.keys(shown?.picks ?? {}).map(seat =>
     state.players.find(player => player.seat === seat)?.label ?? "Shared tablet");
   async function send(show: ShowButtons): Promise<void> {
@@ -68,7 +63,7 @@ export function Play(props: PlayProps): JSX.Element {
   useEffect(() => { document.scrollingElement?.scrollTo?.(0, 0); }, []);
   return (
     <section data-testid="play-page" className="play-grid" aria-label="Play">
-      <NowBar api={api} view={view} pictures={pictures} />
+      <NowBar api={api} view={view} pictures={pictures} onChanged={onChanged} />
       <div className="play-main">
         {replacement && replacement.staleView !== view && <section role="alertdialog" aria-label="Replace buttons">
           <p>{pickers.length ? pickers.join(" and ") + " already picked. Replacing the buttons loses those picks." : "The buttons have changed."}</p>
@@ -81,16 +76,6 @@ export function Play(props: PlayProps): JSX.Element {
           sessionId={session.id}
           players={state.players}
           replacing={state.action_set !== null}
-          onChanged={onChanged}
-        />
-        {/* Keyed by set, so an outcome typed for one set is not sent for its replacement. */}
-        <PicksPanel
-          key={state.action_set?.id ?? "none"}
-          api={api}
-          sessionId={session.id}
-          actionSet={state.action_set}
-          players={state.players}
-          viewMode={session.options.view_mode}
           onChanged={onChanged}
         />
         <div role="tablist" aria-label="Play tools">

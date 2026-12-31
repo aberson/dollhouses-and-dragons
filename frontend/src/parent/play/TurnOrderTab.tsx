@@ -50,7 +50,7 @@ export function TurnOrderTab({ api, sessionId, state, onChanged }: Props): JSX.E
       {encounter ? <>
         <p>Current turn: <strong>{name(encounter.order[encounter.index])}</strong></p>
         <ol>{encounter.order.map(p => <li key={key(p)}>{name(p)}</li>)}</ol>
-        <button onClick={() => void submit("next")}>Next turn</button>{" "}
+        <button onClick={() => void submit("next")}>Next: {name(encounter.order[(encounter.index + 1) % encounter.order.length])}</button>{" "}
         <button onClick={() => void submit("end")}>End encounter</button>
       </> : <>
         <legend>Choose participants in turn order</legend>

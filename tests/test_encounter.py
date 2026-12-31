@@ -65,6 +65,46 @@ def test_unnamed_turn_uses_neutral_name_for_children_and_suggestions(client, par
     assert prompt_turn(client, base) == "Someone"
 
 
+def test_rounds_record_picks_and_only_outcomes_use_the_turn(client):
+    cid, sid, base = setup(client)
+    app = client.app
+    child = {"X-Dnd-Token": pair_child(app, client, "p1")}
+    client.post(base + "/encounter", json={"op": "start", "order": ORDER}).raise_for_status()
+    buttons = base + "/action-sets"
+    body = {"prompt": "Cross?", "choices": ["Jump", "Climb"], "for_seat": "p1"}
+
+    def show_and_pick():
+        shown = client.post(buttons, json=body).json()["id"]
+        client.post(
+            "/api/child/pick", headers=child, json={"action_set_id": shown, "choice_index": 1}
+        ).raise_for_status()
+        return shown
+
+    first = show_and_pick()
+    second = show_and_pick()
+    resolve = buttons + "/" + second + "/resolve"
+    for index in (-1, 2):
+        assert client.post(resolve, json={"choice_index": index}).status_code == 422
+    assert client.post(resolve, headers=child, json={}).status_code == 403
+    client.post(resolve, json={}).raise_for_status()
+    parent = client.get("/api/sessions/current").json()
+    assert parent["state"]["encounter"]["index"] == 0
+    assert not any(e["type"] == "turn_advanced" for e in read_events(app, cid, sid))
+    recent, replaced = parent["rounds"]
+    assert (recent["id"], recent["result"], recent["picks"]) == (second, "taken_down", {"p1": 1})
+    assert (replaced["id"], replaced["result"], replaced["picks"]) == (first, "replaced", {"p1": 1})
+    third = show_and_pick()
+    client.post(buttons + "/" + third + "/resolve", json={"choice_index": 0}).raise_for_status()
+    parent = client.get("/api/sessions/current").json()
+    assert parent["state"]["encounter"]["index"] == 1
+    assert parent["rounds"][0]["choice_index"] == 0
+    assert parent["rounds"][0]["outcome"] == "Jump"
+    assert parent["rounds"][0]["picks"] == {"p1": 1}
+    device = client.get("/api/child/view", headers=child).json()
+    assert device["action_set"] is None
+    assert "rounds" not in device and "Cross?" not in json.dumps(device)
+
+
 def test_encounter_from_play_to_free_play(client):
     cid, sid, base = setup(client)
     app = client.app

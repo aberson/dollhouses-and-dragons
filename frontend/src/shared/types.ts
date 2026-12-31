@@ -252,6 +252,7 @@ export interface ParentView {
   campaign: { id: string; name: string };
   session: { id: string; name: string; options: SessionOptions };
   state: GameState;
+  rounds: Array<ParentActionSet & { result: "resolved" | "taken_down" | "replaced"; outcome: string; choice_index?: number | null; advanced?: boolean }>;
   suggestions: Suggestion[];
   story_so_far: string;
   saved_characters: SavedCharacter[];

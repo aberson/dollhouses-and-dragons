@@ -182,6 +182,7 @@ def build_parent_view(
             "options": session.get("options", {}),
         },
         "state": state.to_dict(),
+        "rounds": state.rounds,
         "suggestions": [],
         "story_so_far": campaign.get("story_so_far", ""),
         "saved_characters": saved_characters,

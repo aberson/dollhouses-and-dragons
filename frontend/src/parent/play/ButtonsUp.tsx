@@ -4,16 +4,16 @@
 // POST /api/sessions/{sid}/action-sets/{id}/resolve {outcome}.
 
 import { useState } from "react";
-import type { FormEvent, JSX } from "react";
+import type { JSX } from "react";
 
 import { ApiError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 import { PLAY_LIMITS } from "../../shared/types";
 import type { ParentActionSet, Player, VersionResponse, ViewMode } from "../../shared/types";
-import { seatName } from "../play/AskBox";
-import { PARTY_SEAT } from "./PairingCodes";
+import { seatName } from "./AskBox";
+import { PARTY_SEAT } from "../components/PairingCodes";
 
-export interface PicksPanelProps {
+interface ButtonsUpProps {
   api: ApiClient;
   sessionId: string;
   actionSet: ParentActionSet | null;
@@ -45,7 +45,7 @@ export function pickRows(
   return rows;
 }
 
-export function PicksPanel(props: PicksPanelProps): JSX.Element {
+export function ButtonsUp(props: ButtonsUpProps): JSX.Element {
   const { api, sessionId, actionSet, players, viewMode, onChanged } = props;
   const [outcome, setOutcome] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +54,6 @@ export function PicksPanel(props: PicksPanelProps): JSX.Element {
   if (actionSet === null) {
     return (
       <section data-testid="picks-panel">
-        <h2 style={{ fontSize: 20 }}>Picks</h2>
         <p data-testid="no-action-set" style={{ color: "#777" }}>
           No buttons on screen.
         </p>
@@ -64,14 +63,13 @@ export function PicksPanel(props: PicksPanelProps): JSX.Element {
   const current = actionSet;
   const target = players.find((p) => p.seat === current.for_seat);
 
-  async function resolve(e: FormEvent): Promise<void> {
-    e.preventDefault();
+  async function resolve(body: { outcome?: string; choice_index?: number }): Promise<void> {
     setError(null);
     setBusy(true);
     try {
       await api.post<VersionResponse>(
         `/api/sessions/${sessionId}/action-sets/${current.id}/resolve`,
-        { outcome },
+        body,
       );
       setOutcome("");
       onChanged();
@@ -83,11 +81,7 @@ export function PicksPanel(props: PicksPanelProps): JSX.Element {
   }
 
   return (
-    <section
-      data-testid="picks-panel"
-      style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12, marginBottom: 12 }}
-    >
-      <h2 style={{ fontSize: 20, marginTop: 0 }}>Picks</h2>
+    <section data-testid="picks-panel">
       <p data-testid="on-screen-prompt" style={{ margin: "0 0 4px" }}>
         On screen: <strong>{current.prompt === "" ? "(no question)" : current.prompt}</strong>{" "}
         <small data-testid="on-screen-for">
@@ -97,14 +91,15 @@ export function PicksPanel(props: PicksPanelProps): JSX.Element {
       <ol style={{ margin: "0 0 8px" }}>
         {current.choices.map((choice, index) => (
           <li key={index}>
-            {choice}{" "}
+            <span>{choice} {players.filter(p => current.picks[p.seat] === index)
+              .map(p => p.name ?? p.label).join(", ")}{current.picks.party === index ? " Shared tablet" : ""}</span>{" "}
             <button
               type="button"
               data-testid={`use-choice-${index}`}
-              onClick={() => setOutcome(choice)}
+              onClick={() => void resolve({ choice_index: index })}
               disabled={busy}
             >
-              Use as outcome
+              This happens
             </button>
           </li>
         ))}
@@ -121,7 +116,8 @@ export function PicksPanel(props: PicksPanelProps): JSX.Element {
           );
         })}
       </ul>
-      <form onSubmit={(e) => void resolve(e)}>
+      <button disabled={busy} onClick={() => void resolve({})}>Take the buttons down</button>
+      <form onSubmit={(e) => { e.preventDefault(); void resolve({ outcome }); }}>
         <label htmlFor="action-outcome">What happens</label>{" "}
         <input
           id="action-outcome"

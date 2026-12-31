@@ -45,6 +45,7 @@ class GameState:
     main_from_shelf: bool = False
     pending_images: list[dict[str, Any]] = field(default_factory=list)
     action_set: dict[str, Any] | None = None
+    rounds: list[dict[str, Any]] = field(default_factory=list)
     encounter: dict[str, Any] | None = None
     steer_notes: list[str] = field(default_factory=list)
     last_picture_subject: tuple[object, ...] | None = None
@@ -258,7 +259,14 @@ def _no_visible_change(state: GameState, event: Event) -> None:
     """Suggestions are held by the suggester, not the fold; only ``version`` moves."""
 
 
+def _record_round(state: GameState, result: str, **detail: Any) -> None:
+    if state.action_set is not None:
+        state.rounds.insert(0, {**copy.deepcopy(state.action_set), "result": result, **detail})
+        del state.rounds[10:]
+
+
 def _action_set_shown(state: GameState, event: Event) -> None:
+    _record_round(state, "replaced", outcome="")
     raw = event.data.get("choices")
     choices = [c for c in raw if isinstance(c, str)] if isinstance(raw, list) else []
     state.action_set = {
@@ -288,6 +296,15 @@ def _action_resolved(state: GameState, event: Event) -> None:
     if current is not None and current["id"] == event.data.get("action_set_id"):
         # Keep resolution and its turn change durable in the same log record.
         # The subsequent turn_advanced notification repeats the absolute index.
+        outcome = _text(event.data, "outcome")
+        index = event.data.get("choice_index")
+        _record_round(
+            state,
+            "resolved" if outcome or index is not None else "taken_down",
+            outcome=outcome,
+            choice_index=index,
+            advanced="next_turn_index" in event.data,
+        )
         _set_turn_index(state, event.data.get("next_turn_index"))
         state.action_set = None
 

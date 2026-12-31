@@ -488,7 +488,7 @@ def test_action_sets_refuse_wrong_choice_counts_and_overlong_text(
     act_id = _shown_id(parent, sid, choices=["a", "b", "c", "d"])
     long_outcome = "x" * (EXPECTED_LIMITS["outcome"] + 1)
     assert _err(_resolve(parent, sid, act_id, long_outcome)) == (422, "invalid_request")
-    assert _err(_resolve(parent, sid, act_id, "  ")) == (422, "invalid_name")
+    assert _resolve(parent, sid, act_id, "  ").status_code == 200
     assert _err(_resolve(parent, sid, "nope", "ok")) == (400, "invalid_id")
 
 

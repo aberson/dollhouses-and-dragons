@@ -59,6 +59,7 @@ function view(
     story_so_far: "",
     saved_characters: [],
     paired_seats: [],
+    rounds: [],
     child_views: {},
     devices: {},
   };
