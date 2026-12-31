@@ -118,9 +118,9 @@ it("refreshes the parent transcript when a speech message arrives", async () => 
     }),
   }));
   render(<ParentApp />);
-  await screen.findByText("Listening");
+  await screen.findByRole("button", { name: "Listening" });
   ready();
-  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("tab", { name: "What I heard" }));
   lines = [{ ts: "2026-12-29T18:00:00Z", text: "Find the glowbim", confidence: 0.8 }];
   envelope("transcript", lines[0]!);
   expect(await screen.findByText("Find the glowbim")).toBeTruthy();

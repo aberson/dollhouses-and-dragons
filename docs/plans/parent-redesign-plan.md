@@ -230,6 +230,7 @@ non-zero when a watched element moved.
 ### Step 21: The Now bar and the tabs
 - **Problem:** The scene, the picture, the buttons, the picks and whose turn it is are spread over four windows, and the parent cannot see what each child sees (P15).
 - **Type:** code
+- **Status:** DONE (2026-12-30)
 - **Issue:** #
 - **Flags:** --reviewers code --isolation worktree
 - **Files:** `frontend/src/parent/parent.css`, `frontend/src/parent/pages/Play.tsx`, `frontend/src/parent/play/NowBar.tsx`, `frontend/src/parent/play/ChildMirror.tsx`, `frontend/src/parent/play/StoryTab.tsx`, `frontend/src/parent/play/TurnOrderTab.tsx`, `frontend/src/parent/play/HeardTab.tsx`, `frontend/src/parent/components/StatePanel.tsx`, `frontend/src/parent/components/EncounterPanel.tsx`, `frontend/src/parent/components/TranscriptPane.tsx`, `frontend/src/parent/pages/pages.test.tsx`

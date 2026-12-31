@@ -19,6 +19,7 @@ import { addNotice, Notices, parseNotice } from "./components/Notices";
 import type { NoticeItem } from "./components/Notices";
 import { PinLogin } from "./components/PinLogin";
 import { PinSetup } from "./components/PinSetup";
+import { useTranscript } from "./play/HeardTab";
 import "./parent.css";
 import { TopBar } from "./shell/TopBar";
 import { Ended } from "./pages/Ended";
@@ -128,6 +129,7 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
   // A failed refresh keeps the page that is showing (and anything typed into it) and says so
   // above it; the next signal or change tries again. Only a first load that fails has no page.
   const page: SessionPage = view === undefined && error !== null ? "error" : pageFor(view);
+  const heard = useTranscript(api, page === "play" && view?.session.options.whisper ? view.session.id : undefined, reloads + transcriptRevision);
   const sessionKey = view ? view.campaign.id + "/" + view.session.id : "setup";
   const banner = (
     <>
@@ -192,9 +194,9 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
           {banner}
           <TopBar key={sessionKey + "-bar"} api={api} sessionOpen view={view!}
             transcriptSessionId={view!.session.options.whisper ? view!.session.id : undefined}
-            revision={reloads + transcriptRevision} onEnd={() => void endSession()} ending={ending} endError={endError} />
+            heard={heard} onMicChanged={refreshTranscript} revision={reloads + transcriptRevision} onEnd={() => void endSession()} ending={ending} endError={endError} />
           <Play key={sessionKey} api={api} view={view!} onChanged={reload}
-            notices={<Notices notices={notices} onDismiss={dismissNotice} />} />
+            heard={heard} notices={<Notices notices={notices} onDismiss={dismissNotice} />} />
         </>
       );
   }

@@ -6,7 +6,7 @@ import { isAbortError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 import { SettingsPanel } from "../components/SettingsPanel";
 import type { PauseField, SettingsSnapshot, SettingsValues } from "../components/SettingsPanel";
-import { TranscriptPane, useTranscript } from "../components/TranscriptPane";
+import { HeardTab, useTranscript } from "../play/HeardTab";
 import { MicPause } from "../components/MicPause";
 import { seatName } from "../components/ActionSetEditor";
 import type { ParentView } from "../../shared/types";
@@ -20,10 +20,12 @@ interface TopBarProps {
   onEnd?: () => void;
   ending?: boolean;
   endError?: string;
+  heard?: ReturnType<typeof useTranscript>;
+  onMicChanged?: () => void;
 }
 
 export function TopBar({
-  api, sessionOpen, transcriptSessionId, revision = 0, view, onEnd, ending, endError,
+  api, sessionOpen, transcriptSessionId, revision = 0, view, onEnd, ending, endError, heard, onMicChanged,
 }: TopBarProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
@@ -31,7 +33,8 @@ export function TopBar({
   const [error, setError] = useState("");
   const [micChanges, setMicChanges] = useState(0);
   const [confirming, setConfirming] = useState(false);
-  const transcript = useTranscript(api, transcriptSessionId, revision + micChanges);
+  const localTranscript = useTranscript(api, heard ? undefined : transcriptSessionId, revision + micChanges);
+  const transcript = heard ?? localTranscript;
   const writing = useRef(false);
   const deferredRead = useRef(false);
   const [readRevision, setReadRevision] = useState(0);
@@ -80,7 +83,10 @@ export function TopBar({
         method: "PUT", body: JSON.stringify(patch),
       });
       setSnapshot((current) => current && { ...current, values });
-      if ("mic_paused" in patch) setMicChanges((count) => count + 1);
+      if ("mic_paused" in patch) {
+        setMicChanges((count) => count + 1);
+        onMicChanged?.();
+      }
       return true;
     } catch (err) {
       // A lost reply can hide a write the server already applied.
@@ -135,7 +141,6 @@ export function TopBar({
       {open && <section className="play-pop" role="dialog" aria-label="Settings">
         <h2>Settings</h2>
         {panel || (!error && <p>Loading settings...</p>)}
-        {transcriptSessionId && <TranscriptPane transcript={transcript} />}
         <button onClick={() => setOpen(false)}>Close settings</button>
       </section>}
       {confirming && <section className="play-pop" role="dialog" aria-label="End session">
@@ -160,7 +165,7 @@ export function TopBar({
         {panel}
       </section>
       {transcriptSessionId && (
-        <>{mic}<TranscriptPane transcript={transcript} /></>
+        <>{mic}<HeardTab transcript={transcript} /></>
       )}
     </>
   );

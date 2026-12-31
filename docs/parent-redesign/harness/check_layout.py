@@ -69,6 +69,13 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
             )
             assert response.ok
             page.get_by_test_id("notice").filter(has_text="Not listening").first.wait_for()
+        elif event == "tab":
+            tab = page.get_by_role("tab", name="What I heard")
+            tab.click()
+            expect(tab).to_have_attribute("aria-selected", "true")
+            # Clicking a tab below the viewport scrolls the document. Compare document
+            # geometry at the same scroll position used for the initial measurement.
+            page.evaluate("window.scrollTo(0, 0)")
         elif event == "settings":
             controls.get_by_role("button", name="Settings", exact=True).click()
             page.get_by_role("dialog", name="Settings").wait_for()

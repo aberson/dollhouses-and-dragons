@@ -21,7 +21,7 @@ export function useTranscript(api: ApiClient, sid: string | undefined, revision:
   return { status: snapshot?.status ?? "Checking microphone", lines: snapshot?.lines ?? [], error };
 }
 
-export function TranscriptPane({ transcript }: { transcript: ReturnType<typeof useTranscript> }): JSX.Element {
+export function HeardTab({ transcript }: { transcript: ReturnType<typeof useTranscript> }): JSX.Element {
   return <section aria-label="Transcript">
     <h2>Live transcript</h2>
     <p role="status">{transcript.status}</p>

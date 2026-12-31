@@ -1,0 +1,21 @@
+import type { ApiClient } from "../../shared/api";
+import type { ChildView } from "../../shared/types";
+import { Picture } from "../components/PendingPictures";
+
+interface Props { api: ApiClient; seat: string; view: ChildView }
+
+export function ChildMirror({ api, seat, view }: Props) {
+  const people = view.me ? [view.me] : view.party;
+  const buttons = view.action_set;
+  return <section className="child-mirror" aria-label={`Tablet ${seat}`}>
+    <strong>{people.map(p => p.name ?? p.seat).join(", ") || "Shared tablet"}</strong>
+    {view.main_image_url && <Picture api={api} path={view.main_image_url}
+      alt={view.scene_title} testId={`mirror-image-${seat}`} />}
+    {!view.main_image_url && <span>{view.scene_title}</span>}
+    {buttons && <div><b>{buttons.prompt}</b>
+      {buttons.choices.map((choice, i) => <span key={i} className="mirror-choice"
+        data-picked={buttons.my_pick === i}>{choice}</span>)}
+    </div>}
+    {view.turn && <small>{view.turn.mine ? "Your turn!" : view.turn.current_name + "'s turn"}</small>}
+  </section>;
+}

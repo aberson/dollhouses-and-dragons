@@ -18,7 +18,7 @@ import type {
   VersionResponse,
 } from "../../shared/types";
 
-export interface StatePanelProps {
+export interface StoryTabProps {
   api: ApiClient;
   sessionId: string;
   state: GameState;
@@ -195,7 +195,7 @@ function CastSection(props: CastSectionProps): JSX.Element {
   );
 }
 
-export function StatePanel(props: StatePanelProps): JSX.Element {
+export function StoryTab(props: StoryTabProps): JSX.Element {
   const { api, sessionId, state, seed, onChanged } = props;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

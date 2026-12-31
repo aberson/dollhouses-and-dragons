@@ -442,6 +442,65 @@ function playingView(actionSet: ParentActionSet | null = null): ParentView {
 }
 
 describe("Play page", () => {
+  it("mirrors each tablet, names the approved picture and preserves Story drafts", async () => {
+    const view = playingView({
+      id: "act-1", prompt: "Which way?", choices: ["Up", "Down"], picks: { p1: 1 }, for_seat: "p1",
+    });
+    view.state.scene.title = "Mavora";
+    view.state.activity.title = "Cross the water";
+    view.state.encounter = { order: [{ kind: "seat", id: "p1" }], index: 0 };
+    const image = "img-aaaaaaaaaaaa.jpg";
+    const url = "/api/files/adventure-1/shelf/" + image;
+    view.state.main_image_id = image;
+    for (const p of view.state.players) {
+      view.child_views[p.seat] = {
+        status: "playing", version: 7, view_mode: "per-child",
+        me: { seat: p.seat, name: p.name, avatar_url: null }, party: [],
+        scene_title: "Mavora", main_image_url: url,
+        action_set: p.seat === "p1" ? {
+          id: "act-1", prompt: "Which way?", choices: ["Up", "Down"], my_pick: 1, quick: false,
+        } : null,
+        turn: { current_name: "Captain Pebble", mine: p.seat === "p1" },
+      };
+    }
+    const urls = fakeObjectUrls();
+    try {
+      fakeServer(signedInRoutes({
+        "GET /api/sessions/current": () => json(200, view),
+        "GET /api/campaigns/adventure-1/shelf": () => json(200, [
+          { shelf_id: image, title: "Zulven", url, created_at: "2026-01-01T00:00:00Z" },
+        ]),
+        ["GET " + url]: () => picture(),
+      }));
+      render(<ParentApp />);
+      const now = within(await screen.findByRole("region", { name: "Now" }));
+      expect(await now.findByText("Picture is still Zulven")).toBeTruthy();
+      expect(now.getByText("Mavora")).toBeTruthy();
+      expect(now.getByText("Cross the water")).toBeTruthy();
+      expect(now.getByText("Down Captain Pebble")).toBeTruthy();
+      expect(now.queryByText("Up Captain Pebble")).toBeNull();
+      const first = within(now.getByRole("region", { name: "Tablet p1" }));
+      const second = within(now.getByRole("region", { name: "Tablet p2" }));
+      expect(first.getByText("Which way?")).toBeTruthy();
+      expect(first.getByText("Down").dataset.picked).toBe("true");
+      expect(first.getByText("Up").dataset.picked).toBe("false");
+      expect(first.getByText("Your turn!")).toBeTruthy();
+      expect(second.queryByText("Which way?")).toBeNull();
+      expect(second.getByText("Captain Pebble's turn")).toBeTruthy();
+      expect(now.getByRole("heading", { name: "Turn" }).parentElement?.textContent).toBe("TurnCaptain Pebble");
+      await userEvent.type(screen.getByTestId("scene-title-input"), "Venzil");
+      await userEvent.click(screen.getByRole("tab", { name: "Turn order" }));
+      expect(screen.queryByRole("tabpanel", { name: "Story" })).toBeNull();
+      await userEvent.click(screen.getByRole("tab", { name: "What I heard" }));
+      expect(screen.getByRole("tabpanel", { name: "What I heard" })).toBeTruthy();
+      await userEvent.click(screen.getByRole("tab", { name: "Story" }));
+      expect(screen.getByTestId<HTMLInputElement>("scene-title-input").value).toBe("Venzil");
+    } finally {
+      cleanup();
+      urls.restore();
+    }
+  });
+
   it("keeps the microphone off when listening was not enabled for this session", async () => {
     const view = playingView();
     view.session.options.whisper = false;
@@ -861,6 +920,7 @@ it("builds an ordered encounter, targets the current seat, and returns to free p
     ["POST " + actions]: () => json(201, { id: "act-12", version: 12 }),
   }));
   render(<ParentApp />);
+  await userEvent.click(await screen.findByRole("tab", { name: "Turn order" }));
   const panel = await screen.findByRole("region", { name: "Encounter" });
   const button = (name: string) => within(panel).getByRole<HTMLButtonElement>("button", { name });
   expect(button("Start encounter").disabled).toBe(true);

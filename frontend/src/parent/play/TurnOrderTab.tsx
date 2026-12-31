@@ -13,7 +13,7 @@ interface Props {
 
 const key = (who: Participant) => who.kind + "/" + who.id;
 
-export function EncounterPanel({ api, sessionId, state, onChanged }: Props): JSX.Element {
+export function TurnOrderTab({ api, sessionId, state, onChanged }: Props): JSX.Element {
   const [draft, setDraft] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

@@ -11,9 +11,10 @@ interface Props {
   sceneTitle: string;
   version: number;
   onChanged: () => void;
+  onPictures?: (items: ShelfPicture[]) => void;
 }
 
-export function ShelfStrip({ api, campaignId, sessionId, sceneTitle, version, onChanged }: Props): JSX.Element {
+export function ShelfStrip({ api, campaignId, sessionId, sceneTitle, version, onChanged, onPictures }: Props): JSX.Element {
   const [pictures, setPictures] = useState<ShelfPicture[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -21,11 +22,11 @@ export function ShelfStrip({ api, campaignId, sessionId, sceneTitle, version, on
     const controller = new AbortController();
     api.get<ShelfPicture[]>(`/api/campaigns/${campaignId}/shelf`, { signal: controller.signal })
       .then((items) => {
-        if (!controller.signal.aborted) { setPictures(items); setError(""); }
+        if (!controller.signal.aborted) { setPictures(items); onPictures?.(items); setError(""); }
       })
       .catch((err: Error) => { if (!controller.signal.aborted) setError(err.message); });
     return () => controller.abort();
-  }, [api, campaignId, version]);
+  }, [api, campaignId, version, onPictures]);
 
   async function show(id: string): Promise<void> {
     setBusy(true);
