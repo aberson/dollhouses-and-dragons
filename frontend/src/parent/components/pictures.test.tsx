@@ -126,7 +126,7 @@ it("refreshes the parent transcript when a speech message arrives", async () => 
   lines = [{ ts: "2026-12-29T18:00:00Z", text: "Find the glowbim", confidence: 0.8 }];
   envelope("transcript", lines[0]!);
   expect(await screen.findByText("Find the glowbim")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Listening" }).getAttribute("aria-pressed")).toBe("false");
+  expect(screen.getByRole("button", { name: /^Listening · \d+ s ago$/ }).getAttribute("aria-pressed")).toBe("false");
   paused = true;
   envelope("notices", { level: "info", source: "mic", message: "Microphone paused elsewhere." });
   expect((await screen.findByRole("button", { name: "Microphone paused" })).getAttribute("aria-pressed")).toBe("true");
@@ -146,7 +146,7 @@ describe("Pictures on the Play page", () => {
     );
     const user = userEvent.setup();
     render(<ParentApp />);
-    expect((await screen.findByTestId("no-pending-pictures")).textContent).toContain("No pictures");
+    expect((await screen.findByTestId("no-pending-pictures")).textContent).toContain("Nothing is waiting");
     await user.click(screen.getByTestId("picture-now"));
     expect((await screen.findByTestId("pictures-in-progress")).textContent).toBe(
       "Making 1 picture...",
@@ -168,7 +168,7 @@ describe("Pictures on the Play page", () => {
       fakeServer(routes({ "GET /api/sessions/current": () => json(200, current) }));
       render(<ParentApp />);
       const row = await screen.findByTestId("making-job-3");
-      expect(row.textContent).toContain("Making Rivlen \u00b7 1:02 \u00b7 made by the timer");
+      expect(row.textContent).toContain("Picture being madeRivlen 1:02 so far · usually about a minute · made by the timer");
       clock.mockReturnValue(start + 63000);
       await waitFor(() => expect(row.textContent).toContain("1:03"), { timeout: 2500 });
     } finally {
@@ -183,7 +183,7 @@ describe("Pictures on the Play page", () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
       String(input).endsWith("/images/request") ? new Promise(resolve => { finish = resolve; }) : previous(input, init));
     render(<ParentApp />);
-    const button = await screen.findByRole<HTMLButtonElement>("button", { name: "New picture" });
+    const button = await screen.findByRole<HTMLButtonElement>("button", { name: "+ New picture" });
     await userEvent.click(button);
     expect(button.disabled).toBe(true);
     await userEvent.click(button);

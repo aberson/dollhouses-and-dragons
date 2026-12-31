@@ -46,7 +46,7 @@ export function WaitingTray({ api, view, children }: Props) {
   }
 
   return <aside className="play-tray" aria-label="Waiting for you">
-    <h2>Waiting for you ({waitingCount(view)})</h2>
+    <h2>Waiting for you · {waitingCount(view)}</h2>
     <fieldset disabled={busy}><legend>Ideas</legend>
       {(Object.keys(paceSettings) as (keyof typeof paceSettings)[]).map(label => {
         const preset = paceSettings[label];
@@ -64,6 +64,6 @@ export function WaitingTray({ api, view, children }: Props) {
     </fieldset>
     {error && <p role="alert">{error}</p>}
     <SteerBox api={api} sessionId={view.session.id} latestIdea={view.suggestions[view.suggestions.length - 1]?.id} />
-    {children}
+    <div className="tray-items">{children}</div>
   </aside>;
 }

@@ -86,6 +86,8 @@ export function AskBox(props: AskBoxProps): JSX.Element {
     onDirty(prompt !== "What do you do?" || choices.some(c => c.trim() !== ""));
   }, [prompt, choices, onDirty]);
 
+  const turnPlayer = players.find(player => player.seat === props.currentSeat);
+  const turnLabel = turnPlayer ? (turnPlayer.name ?? turnPlayer.label) + "'s turn" : "";
   const filled = choices.filter((c) => c.trim() !== "");
   const ready = filled.length >= PLAY_LIMITS.min_choices;
 
@@ -133,16 +135,16 @@ export function AskBox(props: AskBoxProps): JSX.Element {
   return (
     <section
       data-testid="action-set-editor"
-      style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12, marginBottom: 12 }}
+      className="play-card ask-box"
     >
-      <h2 style={{ fontSize: 20, marginTop: 0 }}>Ask the children</h2>
-      {suggested && <section aria-label="Suggested question"
+      <h2>Ask the children</h2>
+      <div className="suggestion-slot">{suggested && <section aria-label="Suggested question"
         onPointerEnter={() => { setHeld(suggested); setHover(true); }}
         onPointerLeave={() => setHover(false)}
         onFocus={() => { setHeld(suggested); setFocus(true); }}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
-        <strong>{suggested.prompt}</strong>
-        <ul>{suggested.choices.map(choice => <li key={choice}>{choice}</li>)}</ul>
+        <div className="suggested-copy"><small>Suggested for this moment{turnLabel && " · " + turnLabel}</small><strong>{suggested.prompt}</strong>
+        <span>{suggested.choices.join(" · ")}</span></div>
         {newer && <small>Newer suggestion ready</small>}
         <button disabled={busy} onClick={() => ask(suggested.prompt, suggested.choices)}>Show buttons</button>
         <button disabled={busy} onClick={() => {
@@ -156,17 +158,17 @@ export function AskBox(props: AskBoxProps): JSX.Element {
           setChoices(EMPTY_CHOICES.map((_, i) => suggested.choices[i] ?? ""));
         }}>Change first</button>
         <button disabled={askingAnother} onClick={() => void another()}>Another</button>
-      </section>}
+      </section>}</div>
       {(draft || editingSet) && <p>Draft &mdash; not on the screens yet</p>}
-      <button type="button" disabled={busy} onClick={() =>
+      <div className="one-tap"><small>One tap:</small><button type="button" disabled={busy} onClick={() =>
         ask(prompt === "What do you do?" ? "Yes or no?" : prompt, ["Yes", "No"])}>Yes / No</button>
       {props.recent.map((item, i) =>
         <button key={i} type="button" disabled={busy} onClick={() => ask(item.prompt, item.choices)}>
           Again: {item.prompt}
-        </button>)}
+        </button>)}</div>
       <form onSubmit={(e) => { e.preventDefault(); ask(prompt, filled); }}>
-        <div style={{ marginBottom: 8 }}>
-          <label htmlFor="action-prompt">Question</label>{" "}
+        <div>
+          <label className="sr-only" htmlFor="action-prompt">Question</label>{" "}
           <input
             id="action-prompt"
             data-testid="action-prompt-input"
@@ -174,45 +176,32 @@ export function AskBox(props: AskBoxProps): JSX.Element {
             value={prompt}
             maxLength={PLAY_LIMITS.prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            style={{ width: "70%" }}
           />
         </div>
-        {choices.map((choice, index) => (
-          <div key={index} style={{ marginBottom: 6 }}>
-            <label htmlFor={`action-choice-${index}`}>Choice {index + 1}</label>{" "}
+        <div className="choice-inputs">{choices.map((choice, index) => (
+          <div key={index}>
+            <label className="sr-only" htmlFor={`action-choice-${index}`}>Choice {index + 1}</label>{" "}
             <input
               id={`action-choice-${index}`}
               data-testid={`action-choice-${index}`}
-              placeholder={index < PLAY_LIMITS.min_choices ? "needed" : "optional"}
+              placeholder={`Choice ${index + 1}${index < PLAY_LIMITS.min_choices ? "" : " (optional)"}`}
               value={choice}
               maxLength={PLAY_LIMITS.choice}
               onChange={(e) => setChoice(index, e.target.value)}
             />
           </div>
-        ))}
-        <div style={{ margin: "8px 0" }}>
-          <label htmlFor="action-for-seat">For</label>{" "}
-          <select
-            id="action-for-seat"
-            data-testid="action-for-seat"
-            value={forSeat}
-            onChange={(e) => selectSeat(e.target.value)}
-          >
-            <option value="">Everyone</option>
-            {players.map((player) => (
-              <option key={player.seat} value={player.seat}>
-                {seatName(player)} only
-              </option>
-            ))}
-          </select>
-          {props.currentSeat && props.followsTurn && <small> Follows the current turn</small>}
-        </div>
+        ))}</div>
+        <div className="ask-footer"><small>For</small><div className="seg" role="group" aria-label="For" data-testid="action-for-seat">
+          {[{ seat: "", name: "Everyone" }, ...players.map(p => ({ seat: p.seat, name: p.name ?? p.label }))].map(p =>
+            <button type="button" key={p.seat} value={p.seat} aria-pressed={forSeat === p.seat} onClick={() => selectSeat(p.seat)}>{p.name}</button>)}
+          </div>
+          {turnLabel && props.followsTurn && <small>{turnLabel}</small>}
         {props.inEncounter && <label><input type="checkbox" checked={quick}
           onChange={(e) => setQuick(e.target.checked)} /> Does not use the turn</label>}{" "}
         <button type="submit" data-testid="show-action-set" disabled={busy || !ready}>
-          {replacing ? "Show (replaces the buttons on screen)" : "Show buttons"}
+          {replacing ? "Replace the buttons" : "Show buttons"}
         </button>
-        {!ready && <span> Fill in at least {PLAY_LIMITS.min_choices} choices.</span>}
+        </div>
       </form>
       {error !== null && (
         <p role="alert" data-testid="action-set-error" style={{ color: "#c0392b" }}>

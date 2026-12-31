@@ -4,10 +4,66 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import secrets
 from pathlib import Path
 
 from playwright.sync_api import Page, expect, sync_playwright
+
+
+def busy_evidence(page: Page, out: Path) -> bool:
+    now = page.get_by_test_id("now-bar")
+    overflow = now.evaluate("""bar => [bar, ...bar.children].some(
+      box => box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1
+    )""")
+    text = page.locator("main").inner_text()
+    old = [
+        "npc |",
+        "scene |",
+        "s left",
+        "Steering note",
+        "NPCs",
+        "Free play",
+        "Adventure seed",
+        "Prepare shelf pictures",
+    ]
+    symbols = page.locator("main :visible").evaluate_all("""nodes => nodes.some(node =>
+      ["::before", "::after"].some(p => getComputedStyle(node, p).content.includes("?")))""")
+    bad_text = [word for word in old if word in text]
+    bare_question = symbols or bool(re.search(r"(?:^|\s)\?(?:\s|$)", text))
+    editor = page.get_by_test_id("action-set-editor").bounding_box()
+    assert editor and page.viewport_size
+    send = page.get_by_test_id("show-action-set").bounding_box()
+    assert send
+    fits = all(
+        box["x"] >= 0
+        and box["y"] >= 0
+        and box["x"] + box["width"] <= page.viewport_size["width"]
+        and box["y"] + box["height"] <= page.viewport_size["height"]
+        for box in [editor, send]
+    )
+    now_box = now.bounding_box()
+    assert now_box
+    now_fits = (
+        now_box["y"] >= 0 and now_box["y"] + now_box["height"] <= page.viewport_size["height"]
+    )
+    passed = not overflow and not bad_text and not bare_question and fits and now_fits
+    report = {
+        "viewport": page.viewport_size,
+        "page_height": page.evaluate("document.documentElement.scrollHeight"),
+        "now_bar_overflows": overflow,
+        "ask_fits_first_window": fits,
+        "now_fits_first_window": now_fits,
+        "bare_question_mark": bare_question,
+        "obsolete_text": bad_text,
+        "buttons": page.locator("button:visible, [role=tab]:visible").evaluate_all(
+            "buttons => buttons.map(b => b.innerText.trim() || b.getAttribute('aria-label'))"
+        ),
+        "headings": page.get_by_role("heading").all_inner_texts(),
+        "passed": passed,
+    }
+    (out / "busy.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return passed
 
 
 def check_layout(page: Page, selectors: list[str], events: list[str], out: Path) -> bool:
@@ -25,15 +81,24 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
         "id"
     ]
     session = f"/api/sessions/{sid}"
-    for label in ("Child A", "Child B"):
-        post(session + "/players", {"label": label}, token)
+    busy = events == ["busy"]
+    for label, name in (("Child A", "Vimrel"), ("Child B", "Nuvrel")):
+        player = {"label": label}
+        if busy:
+            player["character_name"] = name
+        post(session + "/players", player, token)
     code = post("/api/auth/pairing-codes", {"seat": "p1"}, token)["code"]
     child = post("/api/auth/pair", {"code": code})["token"]
     post(session + "/start", {}, token)
     post(session + "/state", {"op": "set_scene", "title": "Mavora"}, token)
     order = [{"kind": "seat", "id": "p1"}, {"kind": "seat", "id": "p2"}]
     post(session + "/encounter", {"op": "start", "order": order}, token)
-    post(session + "/action-sets", {"prompt": "Which way?", "choices": ["Up", "Down"]}, token)
+    choices = (
+        ["Hop across", "Follow the lights", "Ask a friend", "Look below"]
+        if busy
+        else ["Up", "Down"]
+    )
+    post(session + "/action-sets", {"prompt": "Which way?", "choices": choices}, token)
     view = page.request.get("/api/child/view", headers={"X-Dnd-Token": child}).json()
     post("/api/child/pick", {"action_set_id": view["action_set"]["id"], "choice_index": 0}, child)
     page.goto("/parent")
@@ -54,6 +119,53 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
             assert box is not None
             boxes[selector] = box
         return boxes
+
+    if busy:
+        other_code = post("/api/auth/pairing-codes", {"seat": "p2"}, token)["code"]
+        other = post("/api/auth/pair", {"code": other_code})["token"]
+        tablets = []
+        for key in (child, other):
+            tablet = page.context.new_page()
+            tablet.set_viewport_size({"width": 820, "height": 1180})
+            tablet.goto("/child")
+            tablet.evaluate("(key) => sessionStorage.setItem('dnd.childToken', key)", key)
+            tablet.reload()
+            tablets.append(tablet)
+        expect(page.locator(".device-chip[data-connected=true]")).to_have_count(2)
+        post(session + "/state", {"op": "set_activity", "title": "Follow the glow"}, token)
+        post(session + "/state", {"op": "add_npc", "name": "Wivlet"}, token)
+        request_picture = session + "/images/request"
+        post(request_picture, {}, token)
+        page.get_by_role("button", name="Show the children").click(timeout=45_000)
+        expect(page.locator(".picture-strip [aria-pressed=true] img")).to_be_visible()
+        post(request_picture, {}, token)
+        page.get_by_role("button", name="Keep for later").wait_for(timeout=45_000)
+        response = page.request.put(
+            "/api/settings",
+            data={"drip_interval_s": 5, "suggestions_per_call": 2},
+            headers={"X-Dnd-Token": token},
+        )
+        assert response.ok
+        post(session + "/suggest-now", {}, token)
+        page.get_by_role("article").nth(1).wait_for(timeout=45_000)
+        page.get_by_role("region", name="Suggested question").wait_for(timeout=45_000)
+        # Keep exactly two ideas even if the first automatic batch arrived during setup.
+        while page.get_by_role("article").count() > 2:
+            page.get_by_role("article").last.get_by_role("button", name="Throw away").click()
+        page.get_by_role("button", name="Normal", exact=True).click()
+        expect(page.get_by_role("button", name="Normal", exact=True)).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        post(request_picture, {}, token)
+        page.locator(".making-row").wait_for()
+        expect(page.locator(".waiting-count")).to_have_text("4 waiting")
+        expect(tablets[0].get_by_test_id("turn-banner")).to_contain_text("Your turn")
+        page.evaluate("window.scrollTo(0, 0)")
+        out.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=out / "parent-window.png")
+        page.screenshot(path=out / "parent-full.png", full_page=True)
+        tablets[0].screenshot(path=out / "child.png")
+        return busy_evidence(page, out)
 
     if "device-open" in events:
         page.get_by_role("region", name="Suggested question").wait_for(timeout=45_000)
@@ -83,9 +195,11 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
             shelf = f"/api/campaigns/{cid}/shelf"
             titles = [f"Rilvor {letter}" for letter in "ABCDEFGHIJKL"]
             post(shelf + "/pregenerate", {"titles": titles}, token)
+            page.get_by_text("Prepare more pictures", exact=True).click()
             for title in titles:
                 button = page.get_by_role("button", name=f"Approve {title} for shelf", exact=True)
                 button.click(timeout=90_000)
+            page.get_by_text("Prepare more pictures", exact=True).click()
             strip = page.get_by_role("region", name="Picture shelf")
             expect(strip.get_by_role("button")).to_have_count(12)
             page.evaluate("window.scrollTo(0, 0)")
@@ -137,6 +251,8 @@ def check_layout(page: Page, selectors: list[str], events: list[str], out: Path)
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--width", type=int, default=1366)
+    parser.add_argument("--height", type=int, default=800)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--watch", action="append", help="CSS selector to measure; repeatable")
@@ -147,9 +263,11 @@ def main() -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         try:
-            page = browser.new_page(
-                base_url=f"http://127.0.0.1:{args.port}", viewport={"width": 1366, "height": 800}
+            context = browser.new_context(
+                base_url=f"http://127.0.0.1:{args.port}",
+                viewport={"width": args.width, "height": args.height},
             )
+            page = context.new_page()
             passed = check_layout(
                 page, args.watch or ['[data-testid="show-action-set"]'], args.events, args.out
             )

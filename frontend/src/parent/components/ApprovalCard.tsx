@@ -8,6 +8,15 @@ import type { Suggestion } from "../../shared/types";
 
 import type { ConfirmShow, SeenButtons } from "../play/AskBox";
 
+const ideaLabels = {
+  npc: "Friend idea",
+  enemy: "Silly enemy idea",
+  action_set: "Buttons idea",
+  scene: "Scene idea",
+  activity: "Activity idea",
+  character: "Character idea",
+};
+
 interface ApprovalCardProps {
   api: ApiClient;
   sessionId: string;
@@ -69,8 +78,8 @@ export function ApprovalCard({ api, sessionId, card, onRemoved, confirmShow, for
   const seconds = Math.ceil((expires - now) / 1000);
   if (!(seconds > 0)) return null;
   return (
-    <article aria-label={card.title} style={{ border: "1px solid #bbb", borderRadius: 8, padding: 12 }}>
-      <small>{card.kind.replace("_", " ")} | {seconds}s left</small>
+    <article aria-label={card.title} className="tray-item idea-row" data-seconds-left={seconds}>
+      <small>{ideaLabels[card.kind]}</small>
       <h3>{card.title}</h3>
       <p>{card.detail}</p>
       {card.choices && <ul>{card.choices.map((choice, index) => <li key={index}>{choice}</li>)}</ul>}

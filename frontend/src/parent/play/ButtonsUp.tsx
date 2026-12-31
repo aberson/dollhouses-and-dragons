@@ -11,11 +11,15 @@ import type { ApiClient } from "../../shared/api";
 import { PLAY_LIMITS } from "../../shared/types";
 import type { ParentActionSet, Player, VersionResponse, ViewMode } from "../../shared/types";
 import { seatName } from "./AskBox";
+import { SeatAvatar } from "../../child/components/SeatHeader";
+import type { ChildView } from "../../shared/types";
 import { PARTY_SEAT } from "../components/PairingCodes";
 
 interface ButtonsUpProps {
   api: ApiClient;
   sessionId: string;
+  confirming: boolean;
+  childViews: Record<string, ChildView>;
   actionSet: ParentActionSet | null;
   players: Player[];
   viewMode: ViewMode;
@@ -82,17 +86,22 @@ export function ButtonsUp(props: ButtonsUpProps): JSX.Element {
 
   return (
     <section data-testid="picks-panel">
-      <p data-testid="on-screen-prompt" style={{ margin: "0 0 4px" }}>
-        On screen: <strong>{current.prompt === "" ? "(no question)" : current.prompt}</strong>{" "}
+      <p hidden={props.confirming} data-testid="on-screen-prompt" style={{ margin: "0 0 4px" }}>
+        <strong>{current.prompt === "" ? "(no question)" : current.prompt}</strong>{" "}
         <small data-testid="on-screen-for">
           for {target !== undefined ? seatName(target) : current.for_seat ?? "everyone"}
         </small>
       </p>
-      <ol style={{ margin: "0 0 8px" }}>
+      <ol className="choice-rows">
         {current.choices.map((choice, index) => (
           <li key={index}>
-            <span>{choice} {players.filter(p => current.picks[p.seat] === index)
-              .map(p => p.name ?? p.label).join(", ")}{current.picks.party === index ? " Shared tablet" : ""}</span>{" "}
+            <span>{choice}</span>
+            {pickRows(current, players, viewMode).filter(row => current.picks[row.seat] === index).map(row => {
+              const person = props.childViews[row.seat]?.me ?? props.childViews.party?.party.find(p => p.seat === row.seat);
+              return <span key={row.seat} className="picker" title={row.who} aria-label={row.who}>
+                {person ? <SeatAvatar api={api} seat={{ ...person, name: person.name ?? row.who }} size={22} testId={`face-${row.seat}`} /> : row.who.charAt(0)}
+              </span>;
+            })}
             <button
               type="button"
               data-testid={`use-choice-${index}`}
@@ -104,7 +113,7 @@ export function ButtonsUp(props: ButtonsUpProps): JSX.Element {
           </li>
         ))}
       </ol>
-      <ul data-testid="pick-list" style={{ listStyle: "none", padding: 0, margin: "0 0 8px" }}>
+      <ul className="sr-only" data-testid="pick-list" style={{ listStyle: "none", padding: 0, margin: "0 0 8px" }}>
         {pickRows(current, players, viewMode).map(({ seat, who }) => {
           const index = current.picks[seat];
           const picked = index !== undefined ? current.choices[index] : undefined;
@@ -116,8 +125,9 @@ export function ButtonsUp(props: ButtonsUpProps): JSX.Element {
           );
         })}
       </ul>
-      <button disabled={busy} onClick={() => void resolve({})}>Take the buttons down</button>
-      <form onSubmit={(e) => { e.preventDefault(); void resolve({ outcome }); }}>
+      <div className="pick-summary" hidden={props.confirming}><small>{Object.keys(current.picks).length} of {pickRows(current, players, viewMode).length} picked</small>
+      <button disabled={busy} onClick={() => void resolve({})}>Take the buttons down</button></div>
+      <details className="typed-outcome"><summary>Write an outcome</summary><form onSubmit={(e) => { e.preventDefault(); void resolve({ outcome }); }}>
         <label htmlFor="action-outcome">What happens</label>{" "}
         <input
           id="action-outcome"
@@ -134,7 +144,7 @@ export function ButtonsUp(props: ButtonsUpProps): JSX.Element {
         >
           Resolve
         </button>
-      </form>
+      </form></details>
       {error !== null && (
         <p role="alert" data-testid="resolve-error" style={{ color: "#c0392b" }}>
           {error}

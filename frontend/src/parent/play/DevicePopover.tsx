@@ -1,18 +1,20 @@
 import { useEffect, useState } from "react";
 import type { ApiClient } from "../../shared/api";
-import type { PairingCode } from "../../shared/types";
+import { SeatAvatar } from "../../child/components/SeatHeader";
+import type { ChildSeat, PairingCode } from "../../shared/types";
 
 interface Props {
   api: ApiClient;
   seat: string;
   label: string;
+  person?: ChildSeat | null;
   connected: boolean;
   open: boolean;
   toggle: () => void;
   refresh: () => void;
 }
 
-export function DevicePopover({ api, seat, label, connected, open, toggle, refresh }: Props) {
+export function DevicePopover({ api, seat, label, person, connected, open, toggle, refresh }: Props) {
   const [code, setCode] = useState<PairingCode | null>(null);
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
@@ -41,7 +43,10 @@ export function DevicePopover({ api, seat, label, connected, open, toggle, refre
   }
   return <>
     <button className="device-chip" data-connected={connected} aria-label={label} aria-expanded={open}
-      title={connected ? "Tablet connected" : "Not connected"} onClick={toggle}>{label}</button>
+      title={connected ? "Tablet connected" : "Not connected"} onClick={toggle}>
+      {person && <SeatAvatar api={api} seat={{ ...person, name: person.name ?? label }} size={18} testId={`device-face-${seat}`} />}
+      {person?.name ?? label}
+    </button>
     {open && <section className="play-pop" role="dialog" aria-label={label + " tablet"}>
       <h2>{label}</h2><p>{connected ? "Connected" : "Not connected"}</p>
       {code && !connected && (remaining > 0

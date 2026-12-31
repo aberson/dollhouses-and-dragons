@@ -109,7 +109,7 @@ it("expires a device code in the open popover without another server signal", as
     "POST /api/auth/pairing-codes": () => json(200, { code: "0235", expires_at: new Date(expires).toISOString() }),
   }));
   render(<ParentApp />);
-  await userEvent.click(await screen.findByRole("button", { name: "Child A" }));
+  await userEvent.click(within(await screen.findByRole("region", { name: "Play controls" })).getByRole("button", { name: "Child A" }));
   const dialog = within(screen.getByRole("dialog", { name: "Child A tablet" }));
   vi.useFakeTimers();
   try {
@@ -141,7 +141,7 @@ describe("The suggested question", () => {
     render(<ParentApp />);
     const user = userEvent.setup();
     const box = within(await screen.findByRole("region", { name: "Suggested question" }));
-    await user.selectOptions(screen.getByTestId("action-for-seat"), "p2");
+    await user.click(within(screen.getByTestId("action-for-seat")).getByRole("button", { name: "Child B" }));
     await user.click(box.getByRole("button", { name: "Another" }));
     expect(bodies(calls, "POST", another)).toEqual([{}]);
     expect(box.getByText("Find Vemrel?")).toBeTruthy();
@@ -549,8 +549,8 @@ describe("Play page", () => {
       expect(await now.findByText("Picture is still Zulven")).toBeTruthy();
       expect(now.getByText("Mavora", { selector: "strong" })).toBeTruthy();
       expect(now.getByText("Cross the water")).toBeTruthy();
-      expect(now.getByText("Down Captain Pebble")).toBeTruthy();
-      expect(now.queryByText("Up Captain Pebble")).toBeNull();
+      expect(now.getByTestId("use-choice-1").parentElement?.querySelector('[title="Child A (Captain Pebble)"]')).toBeTruthy();
+      expect(now.getByTestId("use-choice-0").parentElement?.querySelector('[title="Child A (Captain Pebble)"]')).toBeNull();
       const first = within(now.getByRole("region", { name: "Tablet p1" }));
       const second = within(now.getByRole("region", { name: "Tablet p2" }));
       expect(first.queryByText("Not connected")).toBeNull();
@@ -563,7 +563,8 @@ describe("Play page", () => {
       expect(first.getByText("Your turn")).toBeTruthy();
       expect(second.queryByText("Which way?")).toBeNull();
       expect(second.getByText("Captain Pebble's turn")).toBeTruthy();
-      expect(now.getByRole("heading", { name: "Turn" }).parentElement?.textContent).toBe("TurnCaptain Pebble");
+      expect(now.getByRole("heading", { name: "Turn" }).parentElement?.querySelector("b")?.textContent).toBe("Captain Pebble");
+      await userEvent.clear(screen.getByTestId("scene-title-input"));
       await userEvent.type(screen.getByTestId("scene-title-input"), "Venzil");
       await userEvent.click(screen.getByRole("tab", { name: "Turn order" }));
       expect(screen.queryByRole("tabpanel", { name: "Story" })).toBeNull();
@@ -597,7 +598,7 @@ describe("Play page", () => {
     expect(editor.queryByRole("checkbox")).toBeNull();
     await userEvent.type(editor.getByLabelText("Choice 1"), "Hop");
     await userEvent.type(editor.getByLabelText("Choice 2"), "Hum");
-    await userEvent.selectOptions(editor.getByLabelText("For"), "p2");
+    await userEvent.click(within(editor.getByLabelText("For")).getByText("Lady Fizz"));
     const show = path === "typed" ? editor.getByTestId("show-action-set")
       : path === "preset" ? editor.getByText("Yes / No")
       : path === "again" ? editor.getByText("Again: Cross?")
@@ -790,7 +791,7 @@ describe("Play page", () => {
   it.each([
     ["Listening", false, "Listening"],
     ["Not listening", true, "Microphone paused"],
-    ["Not listening. Check microphone and models.", false, "Not listening. Check microphone and models."],
+    ["Not listening. Check microphone and models.", false, "Microphone not working"],
   ] as const)("shows confirmed microphone and tray status on a busy page: %s", async (status, paused, label) => {
     const view = playingView({
       id: "act-1", prompt: "Choose", choices: ["Go", "Wait"], picks: { p1: 0 }, for_seat: null,
@@ -809,6 +810,7 @@ describe("Play page", () => {
     render(<ParentApp />);
     const controls = within(await screen.findByRole("region", { name: "Play controls" }));
     expect(await controls.findByRole("button", { name: label })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Play controls" }).textContent).not.toContain("?");
     expect(controls.getByText("4 waiting")).toBeTruthy();
   });
 
@@ -839,21 +841,25 @@ describe("Play page", () => {
     expect(within(seed).getByTestId("seed-setting").textContent).toBe("castle");
     expect(within(seed).getByTestId("seed-creature").textContent).toBe("a sleepy dragon");
     expect(within(seed).getByTestId("seed-difficulty").textContent).toBe("gentle");
-    expect(screen.getByTestId("current-scene").textContent).toContain("Not set yet");
+    expect(screen.getByTestId<HTMLInputElement>("scene-title-input").value).toBe("");
 
     await user.type(screen.getByTestId("scene-title-input"), "Mossy Glade");
+    await user.click(screen.getAllByText("Private note")[0]);
     await user.type(screen.getByTestId("scene-detail-input"), "Soft green light");
     await user.click(screen.getByTestId("set-scene"));
     await waitFor(() =>
-      expect(screen.getByTestId("current-scene").textContent).toContain("Mossy Glade"),
+      expect(screen.queryByText("Not on the screens yet")).toBeNull(),
     );
-    expect((screen.getByTestId("scene-title-input") as HTMLInputElement).value).toBe("");
+    expect((screen.getByTestId("scene-title-input") as HTMLInputElement).value).toBe("Mossy Glade");
 
     await user.type(screen.getByTestId("activity-title-input"), "Find the key");
     await user.click(screen.getByTestId("set-activity"));
+    await user.click(screen.getByRole("button", { name: "+ Add" }));
     await user.type(screen.getByTestId("npc-name-input"), "Old Teapot");
     await user.type(screen.getByTestId("npc-detail-input"), "Hums when happy");
     await user.click(screen.getByTestId("add-npc"));
+    await user.click(await screen.findByRole("button", { name: "+ Add" }));
+    await user.selectOptions(screen.getByLabelText("Who to add"), "enemy");
     await user.type(screen.getByTestId("enemy-name-input"), "Sock Goblin");
     await user.click(screen.getByTestId("add-enemy"));
     expect((await screen.findByTestId("npc-0")).textContent).toContain("Old Teapot");
@@ -880,6 +886,8 @@ describe("Play page", () => {
     );
     const user = userEvent.setup();
     render(<ParentApp />);
+    await user.click(await screen.findByRole("button", { name: "+ Add" }));
+    await user.selectOptions(screen.getByLabelText("Who to add"), "enemy");
     await user.type(await screen.findByTestId("enemy-name-input"), "sock goblin");
     await user.click(screen.getByTestId("add-enemy"));
     expect((await screen.findByTestId("state-error")).textContent).toContain("already in the scene");
@@ -942,6 +950,7 @@ describe("Play page", () => {
     // Resolve with an outcome (a choice can fill it in).
     const resolve = screen.getByTestId("resolve-action-set") as HTMLButtonElement;
     expect(resolve.disabled).toBe(true);
+    await user.click(screen.getByText("Write an outcome"));
     await user.type(screen.getByTestId("outcome-input"), "Up the tree, and they see the sea");
     await user.click(resolve);
     expect(await screen.findByTestId("no-action-set")).toBeTruthy();
@@ -949,7 +958,7 @@ describe("Play page", () => {
     // A set for one seat.
     await user.type(screen.getByTestId("action-choice-0"), "Hop");
     await user.type(screen.getByTestId("action-choice-1"), "Skip");
-    await user.selectOptions(screen.getByTestId("action-for-seat"), "p2");
+    await user.click(within(screen.getByTestId("action-for-seat")).getByRole("button", { name: "Lady Fizz" }));
     await user.click(screen.getByTestId("show-action-set"));
     await waitFor(() =>
       expect(screen.getByTestId("on-screen-for").textContent).toBe("for Child B (Lady Fizz)"),
@@ -978,6 +987,7 @@ describe("Play page", () => {
     fakeServer(signedInRoutes({ "GET /api/sessions/current": () => json(200, view) }));
     const user = userEvent.setup();
     render(<ParentApp />);
+    await user.click(await screen.findByText("Write an outcome"));
     await user.type(await screen.findByTestId("outcome-input"), "They go left");
     view = playingView({ ...first, id: "act-25", prompt: "Now what?" });
     act(() => {
@@ -1103,17 +1113,16 @@ describe("Parent suggestion workflow", () => {
     }));
     render(<ParentApp />);
     const user = userEvent.setup();
-    const input = await screen.findByRole<HTMLInputElement>("textbox", { name: "Steering note" });
-    const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send note" });
-    expect(send.disabled).toBe(true);
+    const input = await screen.findByRole<HTMLInputElement>("textbox", { name: "Tell the helper" });
+    expect(screen.queryByRole("button", { name: "Send note" })).toBeNull();
     await user.type(input, "  Keep the glimfin friendly  ");
-    await user.click(send);
+    await user.click(screen.getByRole("button", { name: "Send note" }));
     expect(input.value).toBe("  Keep the glimfin friendly  ");
     expect(screen.getByText("try_again message")).toBeTruthy();
     fail = false;
-    await user.click(send);
+    await user.click(screen.getByRole("button", { name: "Send note" }));
     expect(input.value).toBe("");
-    expect(screen.getByText("Steering note: Keep the glimfin friendly")).toBeTruthy();
+    expect(screen.getByText("Helper told: Keep the glimfin friendly")).toBeTruthy();
     expect(bodies(calls, "POST", base + "/steer")).toEqual([
       { text: "Keep the glimfin friendly" }, { text: "Keep the glimfin friendly" },
     ]);
@@ -1195,16 +1204,16 @@ it("builds an ordered encounter, targets the current seat, and returns to free p
   }));
   render(<ParentApp />);
   await userEvent.click(await screen.findByRole("tab", { name: "Turn order" }));
-  const panel = await screen.findByRole("region", { name: "Encounter" });
+  const panel = await screen.findByRole("region", { name: "Turn order" });
   const button = (name: string) => within(panel).getByRole<HTMLButtonElement>("button", { name });
-  expect(button("Start encounter").disabled).toBe(true);
+  expect(button("Start turns").disabled).toBe(true);
   for (const name of ["Vemlin", "Zimblet", "Nuvrel"]) await userEvent.click(button("Add " + name));
   await userEvent.click(button("Remove Zimblet from order"));
   await userEvent.click(button("Move Nuvrel earlier"));
   await userEvent.click(button("Add Zimblet"));
-  await userEvent.click(button("Start encounter"));
-  const target = screen.getByTestId<HTMLSelectElement>("action-for-seat");
-  await waitFor(() => expect(target.value).toBe("p2"));
+  await userEvent.click(button("Start turns"));
+  const selected = () => screen.getByTestId("action-for-seat").querySelector<HTMLButtonElement>('[aria-pressed="true"]')!;
+  await waitFor(() => expect(selected().value).toBe("p2"));
   await userEvent.type(screen.getByTestId("action-choice-0"), "Hum");
   await userEvent.type(screen.getByTestId("action-choice-1"), "Hop");
   await userEvent.click(screen.getByRole("checkbox", { name: "Does not use the turn" }));
@@ -1212,18 +1221,18 @@ it("builds an ordered encounter, targets the current seat, and returns to free p
   expect(bodies(calls, "POST", actions)).toEqual([
     { seen_action_set_id: null, seen_picks: 0, prompt: "What do you do?", choices: ["Hum", "Hop"], for_seat: "p2", quick: true },
   ]);
-  await userEvent.click(button("Next: Vemlin"));
-  await waitFor(() => expect(target.value).toBe("p1"));
-  await userEvent.click(button("Next: Zimblet"));
-  await waitFor(() => expect(target.value).toBe(""));
+  await userEvent.click(screen.getByRole("button", { name: "Next: Vemlin" }));
+  await waitFor(() => expect(selected().value).toBe("p1"));
+  await userEvent.click(screen.getByRole("button", { name: "Next: Zimblet" }));
+  await waitFor(() => expect(selected().value).toBe(""));
   expect(within(panel).getByText("Zimblet", { selector: "strong" })).toBeTruthy();
-  expect(target.selectedOptions[0].textContent).toBe("Everyone");
+  expect(selected().textContent).toBe("Everyone");
   await userEvent.type(screen.getByTestId("action-choice-0"), "Sing");
   await userEvent.type(screen.getByTestId("action-choice-1"), "Spin");
   await userEvent.click(screen.getByTestId("show-action-set"));
   expect(bodies(calls, "POST", actions)[1]).toEqual({ seen_action_set_id: null, seen_picks: 0, prompt: "What do you do?", choices: ["Sing", "Spin"] });
-  await userEvent.click(button("End encounter"));
-  expect(await within(panel).findByRole("button", { name: "Start encounter" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "End turns" }));
+  expect(await within(panel).findByRole("button", { name: "Start turns" })).toBeTruthy();
   expect(bodies(calls, "POST", url)).toEqual([
     { op: "start", order: [
       {kind: "seat", id: "p2"}, {kind: "seat", id: "p1"}, {kind: "enemy", id: "Zimblet"},
@@ -1246,9 +1255,9 @@ it.each([
     ["POST " + actions]: () => json(201, { id: "act-12", version: 12 }),
   }));
   render(<ParentApp />);
-  const selector = await screen.findByTestId<HTMLSelectElement>("action-for-seat");
-  expect(selector.value).toBe("p1");
-  await userEvent.selectOptions(selector, target);
+  const selector = await screen.findByTestId("action-for-seat");
+  expect(within(selector).getByText("Vemlin").getAttribute("aria-pressed")).toBe("true");
+  await userEvent.click(within(selector).getByText(target ? "Nuvrel" : "Everyone"));
   await userEvent.type(screen.getByTestId("action-choice-0"), "Hum");
   await userEvent.type(screen.getByTestId("action-choice-1"), "Hop");
   await userEvent.click(screen.getByTestId("show-action-set"));
@@ -1279,6 +1288,7 @@ it.each(["lobby", "playing"] as const)("prepares and reviews shelf pictures whil
       ["POST " + shelf + "/" + second + "/reject"]: () => json(200, { ok: true }),
     }));
     render(<ParentApp />);
+    if (status === "playing") await userEvent.click(await screen.findByText("Prepare more pictures"));
     const panel = within(await screen.findByRole("region", { name: "Prepare shelf pictures" }));
     expect(panel.getAllByRole("button")).toHaveLength(5);
     const input = panel.getByRole<HTMLTextAreaElement>("textbox");

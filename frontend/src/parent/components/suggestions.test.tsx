@@ -21,12 +21,12 @@ it("counts down to the absolute expiry and removes the card at that instant", ()
   render(<SuggestionStrip api={new ApiClient()} sessionId="session-001" onChanged={vi.fn()}
     suggestions={[{ id: "sug-7", kind: "action_set", title: "Glimfin paths", detail: "Pick a path.",
       choices: ["Hum", "Hop"], expires_at: "2026-01-01T00:00:02.250Z" }]} />);
-  expect(screen.getByText(/3s left/)).toBeTruthy();
+  expect(screen.getByRole("article").dataset.secondsLeft).toBe("3");
   expect(screen.getByText("Hop")).toBeTruthy();
   act(() => vi.advanceTimersByTime(250));
-  expect(screen.getByText(/2s left/)).toBeTruthy();
+  expect(screen.getByRole("article").dataset.secondsLeft).toBe("2");
   act(() => vi.advanceTimersByTime(1999));
-  expect(screen.getByText(/1s left/)).toBeTruthy();
+  expect(screen.getByRole("article").dataset.secondsLeft).toBe("1");
   act(() => vi.advanceTimersByTime(1));
   expect(screen.queryByRole("article")).toBeNull();
 });

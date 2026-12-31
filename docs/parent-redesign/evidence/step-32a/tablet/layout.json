@@ -1,0 +1,205 @@
+{
+  "viewport": {
+    "width": 820,
+    "height": 1180
+  },
+  "passed": true,
+  "positions": {
+    "initial": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "device-open": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "device-close": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "idea-1": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "idea-2": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "idea-3": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "dismiss": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "twelve-pictures": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "making": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "ready": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "notice": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "tab": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "settings": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    },
+    "end": {
+      "[data-testid=show-action-set]": {
+        "x": 650.203125,
+        "y": 1513.0625,
+        "width": 140.796875,
+        "height": 29.5625
+      },
+      "[data-testid=now-bar]": {
+        "x": 14,
+        "y": 93.3125,
+        "width": 792,
+        "height": 555
+      }
+    }
+  }
+}

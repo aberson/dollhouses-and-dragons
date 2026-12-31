@@ -32,7 +32,7 @@ export function SuggestionStrip(props: SuggestionStripProps): JSX.Element {
   return (
     <div aria-label="Suggestion cards">
       {notice && <p role="status">{notice}</p>}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      <div className="idea-rows">
         {suggestions.filter((card) => !removed.includes(card.id)).map((card) => (
           <ApprovalCard changeFirst={props.changeFirst} forSeat={props.forSeat} confirmShow={props.confirmShow} key={card.id} api={api} sessionId={sessionId} card={card} onRemoved={remove} />
         ))}

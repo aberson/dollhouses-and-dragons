@@ -53,3 +53,15 @@ play, and records browser measurements across arrivals and overlays.
 
 Repeat `--watch` with a CSS selector to measure additional elements. Pass `--events` followed by
 event names to select a sequence. The command writes `layout.json` and exits nonzero on movement.
+
+For Step 32a, use a fresh demo server for each run. Use the default eight-second picture delay
+for the busy capture so the making row remains visible during the screenshots.
+
+    uv run --with playwright python docs/parent-redesign/harness/check_layout.py --port 8471 --events busy --out docs/parent-redesign/evidence/step-32a/
+
+The busy check opens two paired child pages, shows an approved picture, and records the parent
+window, full page and one tablet alongside `busy.json`. For the movement checks use
+`--watch "[data-testid=show-action-set]" --watch "[data-testid=now-bar]"` and
+`--events device-open device-close idea-1 idea-2 idea-3 dismiss twelve-pictures making ready notice tab settings end`.
+Write the desktop run to `step-32a/desktop`. Repeat with `--width 820 --height 1180` and
+`--out docs/parent-redesign/evidence/step-32a/tablet`.

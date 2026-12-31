@@ -29,11 +29,11 @@ export function TurnOrderTab({ api, sessionId, state, onChanged }: Props): JSX.E
     return player ? player.name ?? player.label : p.id;
   };
 
-  async function submit(op: "start" | "next" | "end"): Promise<void> {
+  async function submit(): Promise<void> {
     setBusy(true);
     setError("");
     try {
-      const body = op === "start" ? { op, order: selected.map(id => byKey.get(id)!) } : { op };
+      const body = { op: "start", order: selected.map(id => byKey.get(id)!) };
       await api.post(`/api/sessions/${sessionId}/encounter`, body);
       setDraft([]);
       onChanged();
@@ -44,14 +44,12 @@ export function TurnOrderTab({ api, sessionId, state, onChanged }: Props): JSX.E
     }
   }
 
-  return <section aria-label="Encounter" style={{ border: "1px solid #ccc", padding: 12, marginBottom: 12 }}>
-    <h2>Encounter</h2>
+  return <section aria-label="Turn order">
     <fieldset disabled={busy}>
       {encounter ? <>
         <p>Current turn: <strong>{name(encounter.order[encounter.index])}</strong></p>
         <ol>{encounter.order.map(p => <li key={key(p)}>{name(p)}</li>)}</ol>
-        <button onClick={() => void submit("next")}>Next: {name(encounter.order[(encounter.index + 1) % encounter.order.length])}</button>{" "}
-        <button onClick={() => void submit("end")}>End encounter</button>
+        <p>Use Next or End turns in the Now bar.</p>
       </> : <>
         <legend>Choose participants in turn order</legend>
         {participants.filter(p => !selected.includes(key(p))).map(p =>
@@ -68,9 +66,33 @@ export function TurnOrderTab({ api, sessionId, state, onChanged }: Props): JSX.E
           <button aria-label={`Remove ${name(byKey.get(id)!)} from order`}
             onClick={() => setDraft(selected.filter(p => p !== id))}>Remove</button>
         </li>)}</ol>
-        <button disabled={selected.length === 0} onClick={() => void submit("start")}>Start encounter</button>
+        <button disabled={selected.length === 0} onClick={() => void submit()}>Start turns</button>
       </>}
     </fieldset>
     {error && <p role="alert">{error}</p>}
   </section>;
+}
+
+export function ActiveTurns({ api, sessionId, state, onChanged }: Props) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const encounter = state.encounter;
+  if (!encounter) return null;
+  const next = encounter.order[(encounter.index + 1) % encounter.order.length];
+  const player = next.kind === "seat" && state.players.find(p => p.seat === next.id);
+  async function advance(op: "next" | "end") {
+    setBusy(true);
+    setError("");
+    try {
+      await api.post(`/api/sessions/${sessionId}/encounter`, { op });
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change turns.");
+    } finally { setBusy(false); }
+  }
+  return <div className="turn-actions">
+    <button className="primary" disabled={busy} onClick={() => void advance("next")}>Next: {player ? player.name ?? player.label : next.id}</button>
+    <button disabled={busy} onClick={() => void advance("end")}>End turns</button>
+    {error && <p role="alert">{error}</p>}
+  </div>;
 }

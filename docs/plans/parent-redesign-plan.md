@@ -361,6 +361,15 @@ non-zero when a watched element moved.
 - **Done when:** vitest: a child view with a main picture and a scene title renders both; a view whose `turn` is the device's own seat renders the highlighted banner with the avatar and calls the read-aloud function once, and not again on a re-render with the same turn; another seat's turn renders the quiet banner with a generic icon on a single-seat device and the matching approved avatar on a shared device; nothing in the banner uses colours or words outside the existing friendly set (no red, no warning words).
 - **Depends on:** 21
 
+### Step 32a: Match the built Play screen to the approved mock-up
+- **Problem:** Busy Play clipped picks and mirrors, used developer labels, and placed large picture and story editors outside the approved layout.
+- **Type:** code
+- **Status:** DONE (2026-12-31)
+- **Produces:** The 318 px desktop Now bar, tablet mirrors and picture shelf, suggested-question strip, compact Story editor and scrollable review tray follow the approved interactive mock-up. Private notes, typed outcomes and shelf preparation remain available.
+- **Done when:** The busy two-tablet demo passes the visible-copy, overflow and first-window checks at 1366 by 800. The Now bar and send button retain their geometry across events on desktop and at 820 by 1180. The builder compares the screenshots with the mock-up and runs the project gates.
+- **Evidence:** `docs/parent-redesign/evidence/step-32a/`
+- **Depends on:** 32
+
 ### Phase 2b: after the play test
 
 ### Step 33: Home screen

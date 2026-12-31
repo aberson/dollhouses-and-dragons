@@ -55,6 +55,7 @@ export function pageFor(view: ParentView | null | undefined): SessionPage {
 }
 
 interface SessionPagesProps {
+  signOut: () => void;
   api: ApiClient;
   makeWs: (options: WsClientOptions) => { start(): void; stop(): void };
   onAuthRefused: () => void;
@@ -193,7 +194,7 @@ function SessionPages(props: SessionPagesProps): JSX.Element {
       return (
         <>
           {banner}
-          <TopBar key={sessionKey + "-bar"} api={api} sessionOpen view={view!}
+          <TopBar key={sessionKey + "-bar"} api={api} sessionOpen signOut={props.signOut} view={view!}
             transcriptSessionId={view!.session.options.whisper ? view!.session.id : undefined}
             heard={heard} onDevicesChanged={reload} onMicChanged={refreshTranscript} revision={reloads + transcriptRevision} onEnd={() => void endSession()} ending={ending} endError={endError} />
           <Play key={sessionKey} api={api} view={view!} onChanged={reload}
@@ -286,7 +287,7 @@ export default function ParentApp(props: ParentAppProps): JSX.Element {
               </button>
             </span>
           </header>
-          <SessionPages api={api} makeWs={makeWs} onAuthRefused={authRefused} />
+          <SessionPages signOut={signOut} api={api} makeWs={makeWs} onAuthRefused={authRefused} />
         </main>
       );
   }

@@ -99,18 +99,18 @@ function PendingCard(props: PendingCardProps): JSX.Element {
   return (
     <li
       data-testid={`pending-${id}`}
-      style={{ border: "1px solid #ccc", borderRadius: 8, padding: 8, marginBottom: 8 }}
+      className="tray-item pending-row"
     >
-      <strong>{picture.purpose === "avatar" ? "Avatar: " : ""}{picture.title}</strong>
-      {picture.requested_at && <> &middot; <Elapsed since={picture.requested_at} /></>}
-      {picture.origin === "timer" && <span> &middot; made by the timer</span>}
       <Picture
         api={api}
         path={sessionImagePath(campaignId, sessionId, id)}
         alt="A picture waiting for approval"
         testId={`pending-picture-${id}`}
       />
-      <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+      <div><small>New picture{picture.origin === "timer" && " (made by the timer)"}</small>
+      <strong>{picture.purpose === "avatar" ? "Avatar: " : ""}{picture.title}</strong>
+      {picture.requested_at && <small className="request-age"><Elapsed since={picture.requested_at} /></small>}
+      <div className="acts">
         <button
           type="button"
           data-testid={`approve-${id}`}
@@ -128,7 +128,7 @@ function PendingCard(props: PendingCardProps): JSX.Element {
         >
           {picture.purpose === "avatar" ? "Redo avatar" : "Throw away"}
         </button>
-      </div>
+      </div></div>
       {error !== null && (
         <p role="alert" data-testid={`decision-error-${id}`} style={{ color: "#c0392b" }}>
           {error}
@@ -144,33 +144,29 @@ export interface PendingPicturesProps {
   sessionId: string;
   pending: PendingImage[];
   openJobs: number;
+  empty: boolean;
   jobs: PictureJob[];
-  mainImageId: string | null;
+
   onChanged: () => void;
 }
 
 export function PendingPictures(props: PendingPicturesProps): JSX.Element {
-  const { api, campaignId, sessionId, pending, openJobs, mainImageId, onChanged } = props;
+  const { api, campaignId, sessionId, pending, openJobs, onChanged } = props;
   return (
-    <section
-      data-testid="pending-pictures"
-      style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12, marginBottom: 12 }}
-    >
-      <h2 style={{ fontSize: 20, marginTop: 0 }}>Pictures</h2>
+    <div data-testid="pending-pictures">
       {props.jobs.map(job => (
-        <p key={job.job_id} data-testid={`making-${job.job_id}`}>
-          Making {job.purpose === "avatar" ? "avatar: " : ""}{job.title} &middot; <Elapsed since={job.requested_at} />
-          {job.origin === "timer" && " \u00b7 made by the timer"}
-        </p>
+        <div className="tray-item making-row" key={job.job_id} data-testid={`making-${job.job_id}`}>
+          <small>Picture being made</small><strong>{job.purpose === "avatar" ? "avatar: " : ""}{job.title}</strong> <span><Elapsed since={job.requested_at} /> so far · usually about a minute{job.origin === "timer" && " · made by the timer"}</span>
+        </div>
       ))}
-      {openJobs > 0 && (
+      {openJobs > props.jobs.length && (
         <span data-testid="pictures-in-progress">
           Making {openJobs} {openJobs === 1 ? "picture" : "pictures"}...
         </span>
       )}
-      {pending.length === 0 ? (
+      {props.empty ? (
         <p data-testid="no-pending-pictures" style={{ color: "#777" }}>
-          No pictures waiting for approval.
+          Nothing is waiting. Ideas and new pictures line up here for you to review.
         </p>
       ) : (
         <ul style={{ listStyle: "none", padding: 0, marginTop: 8 }}>
@@ -186,18 +182,7 @@ export function PendingPictures(props: PendingPicturesProps): JSX.Element {
           ))}
         </ul>
       )}
-      {mainImageId !== null && (
-        <div data-testid="main-picture-panel">
-          <h3 style={{ fontSize: 16 }}>On the children's screens now</h3>
-          <Picture
-            api={api}
-            path={sessionImagePath(campaignId, sessionId, mainImageId)}
-            alt="The picture the children see"
-            testId="parent-main-picture"
-          />
-        </div>
-      )}
-    </section>
+    </div>
   );
 }
 
@@ -226,7 +211,7 @@ export function NewPicture({ api, sessionId, onChanged, offerScene = false }: Pi
         disabled={busy}
         onClick={() => void pictureNow()}
       >
-        New picture
+        + New picture
       </button>{" "}
       {error !== null && (
         <p role="alert" data-testid="picture-request-error" style={{ color: "#c0392b" }}>

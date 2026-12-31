@@ -14,6 +14,7 @@ import { seatName } from "../play/AskBox";
 import type { ParentView } from "../../shared/types";
 
 interface TopBarProps {
+  signOut?: () => void;
   api: ApiClient;
   sessionOpen: boolean;
   transcriptSessionId?: string;
@@ -28,7 +29,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
-  api, sessionOpen, transcriptSessionId, revision = 0, view, onEnd, ending, endError, heard, onMicChanged, onDevicesChanged,
+  signOut, api, sessionOpen, transcriptSessionId, revision = 0, view, onEnd, ending, endError, heard, onMicChanged, onDevicesChanged,
 }: TopBarProps): JSX.Element {
   const [deviceSeat, setDeviceSeat] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -114,8 +115,8 @@ export function TopBar({
   const mic = (
     <MicPause paused={snapshot?.values.mic_paused ?? null} busy={busy}
       label={view ? (!transcriptSessionId ? "Microphone off" : snapshot?.values.mic_paused
-        ? "Microphone paused" : transcript.status) : undefined}
-      enabled={!!transcriptSessionId} onPause={(value) => pause("mic_paused", value)} />
+        ? "Microphone paused" : transcript.status.startsWith("Not listening") ? "Microphone not working" : transcript.status) : undefined}
+      statusDetail={transcript.status} lastHeard={view ? transcript.lines[transcript.lines.length - 1]?.ts : undefined} enabled={!!transcriptSessionId} onPause={(value) => pause("mic_paused", value)} />
   );
   const panel = open && snapshot && (
     <SettingsPanel snapshot={snapshot} busy={busy} sessionOpen={sessionOpen}
@@ -124,14 +125,15 @@ export function TopBar({
   if (view) {
     const waiting = waitingCount(view);
     return <section className="play-top" aria-label="Play controls">
-      <div className="play-id"><strong>{view.campaign.name}</strong><span>{view.session.name}</span></div>
-      <nav aria-label="Adventure steps">Home ? Get ready ? <b aria-current="step">Play</b> ? Wrap up</nav>
+      <div className="play-id"><strong>Dollhouses and Dragons</strong><span>{view.campaign.name} · {view.session.name}</span></div>
+      <nav aria-label="Adventure steps"><span>Home</span> › <span>Get ready</span> › <b aria-current="step">Play</b> › <span>Wrap up</span></nav>
       <div className="play-tools">
         {mic}
         {Object.entries(view.devices).map(([seat, device]) => {
           const player = view.state.players.find((p) => p.seat === seat);
           const label = player ? seatName(player) : "Shared tablet";
-          return <DevicePopover key={seat} api={api} seat={seat} label={label} connected={device.connected}
+          const person = view.child_views[seat]?.me;
+          return <DevicePopover person={person} key={seat} api={api} seat={seat} label={label} connected={device.connected}
             open={deviceSeat === seat} refresh={() => onDevicesChanged?.()} toggle={() => {
               setOpen(false); setConfirming(false); setDeviceSeat(deviceSeat === seat ? null : seat);
             }} />;
@@ -146,6 +148,7 @@ export function TopBar({
       {open && <section className="play-pop" role="dialog" aria-label="Settings">
         <h2>Settings</h2>
         {panel || (!error && <p>Loading settings...</p>)}
+        <button onClick={signOut}>Sign out</button>
         <button onClick={() => setOpen(false)}>Close settings</button>
       </section>}
       {confirming && <section className="play-pop" role="dialog" aria-label="End session">
