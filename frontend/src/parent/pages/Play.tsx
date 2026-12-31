@@ -10,11 +10,13 @@ import { ShelfStrip } from "../components/ShelfStrip";
 import { useEffect, useState } from "react";
 import type { JSX, ReactNode } from "react";
 
+import { ApiError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 import { HeardTab, type useTranscript } from "../play/HeardTab";
 import { NowBar } from "../play/NowBar";
 import type { ParentView, ShelfPicture } from "../../shared/types";
-import { ActionSetEditor, seatName } from "../components/ActionSetEditor";
+import type { ShowButtons } from "../play/AskBox";
+import { AskBox, seatName } from "../play/AskBox";
 import { TurnOrderTab } from "../play/TurnOrderTab";
 import { PendingPictures } from "../components/PendingPictures";
 import { PicksPanel } from "../components/PicksPanel";
@@ -35,13 +37,45 @@ export function Play(props: PlayProps): JSX.Element {
   const { campaign, session, state } = view;
   const [tab, setTab] = useState("Story");
   const [pictures, setPictures] = useState<ShelfPicture[]>([]);
+  const [replacement, setReplacement] = useState<{ show: ShowButtons; staleView?: ParentView } | null>(null);
+  const [recent, setRecent] = useState<{ id: string; prompt: string; choices: string[] }[]>([]);
+  const shown = state.action_set;
+  useEffect(() => {
+    if (shown) setRecent(previous => previous[0]?.id === shown.id ? previous :
+      [{ id: shown.id, prompt: shown.prompt, choices: shown.choices }, ...previous].slice(0, 2));
+  }, [shown]);
+  const pickers = Object.keys(shown?.picks ?? {}).map(seat =>
+    state.players.find(player => player.seat === seat)?.label ?? "Shared tablet");
+  async function send(show: ShowButtons): Promise<void> {
+    setReplacement(null);
+    try {
+      await show({ seen_action_set_id: shown?.id ?? null, seen_picks: pickers.length });
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === "picks_changed")) throw err;
+      setReplacement({ show, staleView: view });
+      onChanged();
+    }
+  }
+  function confirmShow(show: ShowButtons): void {
+    if (pickers.length) setReplacement({ show });
+    else void send(show);
+  }
   const current = state.encounter?.order[state.encounter.index];
+  const currentSeat = current?.kind === "seat" ? current.id : "";
+  const [override, selectSeat] = useState<string | null>(null);
+  useEffect(() => { selectSeat(null); }, [currentSeat]);
+  const forSeat = override ?? currentSeat;
   useEffect(() => { document.scrollingElement?.scrollTo?.(0, 0); }, []);
   return (
     <section data-testid="play-page" className="play-grid" aria-label="Play">
       <NowBar api={api} view={view} pictures={pictures} />
       <div className="play-main">
-        <ActionSetEditor
+        {replacement && replacement.staleView !== view && <section role="alertdialog" aria-label="Replace buttons">
+          <p>{pickers.length ? pickers.join(" and ") + " already picked. Replacing the buttons loses those picks." : "The buttons have changed."}</p>
+          <button onClick={() => setReplacement(null)}>Keep the current buttons</button>
+          <button onClick={() => void send(replacement.show)}>Replace anyway</button>
+        </section>}
+        <AskBox forSeat={forSeat} selectSeat={selectSeat} followsTurn={override === null} recent={recent} confirmShow={confirmShow} inEncounter={!!state.encounter}
           currentSeat={current?.kind === "seat" ? current.id : undefined}
           api={api}
           sessionId={session.id}
@@ -81,7 +115,7 @@ export function Play(props: PlayProps): JSX.Element {
       <aside className="play-tray" aria-label="Waiting for you">
         <h2>Waiting for you</h2>
         {props.notices}
-        <SuggestionStrip
+        <SuggestionStrip forSeat={forSeat} confirmShow={confirmShow}
           api={api}
           sessionId={session.id}
           suggestions={view.suggestions.filter((card) => card.kind !== "character")}

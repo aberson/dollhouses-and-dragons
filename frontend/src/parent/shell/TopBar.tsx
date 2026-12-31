@@ -8,7 +8,7 @@ import { SettingsPanel } from "../components/SettingsPanel";
 import type { PauseField, SettingsSnapshot, SettingsValues } from "../components/SettingsPanel";
 import { HeardTab, useTranscript } from "../play/HeardTab";
 import { MicPause } from "../components/MicPause";
-import { seatName } from "../components/ActionSetEditor";
+import { seatName } from "../play/AskBox";
 import type { ParentView } from "../../shared/types";
 
 interface TopBarProps {

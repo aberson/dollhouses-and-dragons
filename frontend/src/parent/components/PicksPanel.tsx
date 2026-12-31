@@ -10,7 +10,7 @@ import { ApiError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 import { PLAY_LIMITS } from "../../shared/types";
 import type { ParentActionSet, Player, VersionResponse, ViewMode } from "../../shared/types";
-import { seatName } from "./ActionSetEditor";
+import { seatName } from "../play/AskBox";
 import { PARTY_SEAT } from "./PairingCodes";
 
 export interface PicksPanelProps {

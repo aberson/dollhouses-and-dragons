@@ -6,14 +6,18 @@ import { ApiError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 import type { Suggestion } from "../../shared/types";
 
+import type { ConfirmShow, SeenButtons } from "../play/AskBox";
+
 interface ApprovalCardProps {
   api: ApiClient;
   sessionId: string;
   card: Suggestion;
+  confirmShow?: ConfirmShow;
+  forSeat?: string;
   onRemoved: (id: string, notice?: string) => void;
 }
 
-export function ApprovalCard({ api, sessionId, card, onRemoved }: ApprovalCardProps): JSX.Element | null {
+export function ApprovalCard({ api, sessionId, card, onRemoved, confirmShow, forSeat }: ApprovalCardProps): JSX.Element | null {
   const expires = Date.parse(card.expires_at);
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
@@ -30,13 +34,14 @@ export function ApprovalCard({ api, sessionId, card, onRemoved }: ApprovalCardPr
     return () => clearTimeout(timer);
   }, [expires]);
 
-  async function approve(): Promise<void> {
+  async function approve(seen?: SeenButtons): Promise<void> {
     setBusy(true);
     setError("");
     try {
-      await api.post(`/api/sessions/${sessionId}/suggestions/${card.id}/approve`, {});
+      await api.post(`/api/sessions/${sessionId}/suggestions/${card.id}/approve`, seen ? { ...seen, for_seat: forSeat || null } : {});
       onRemoved(card.id);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "picks_changed") throw err;
       if (err instanceof ApiError && err.status === 410) {
         onRemoved(card.id, `${card.title} has expired.`);
       } else {
@@ -55,8 +60,11 @@ export function ApprovalCard({ api, sessionId, card, onRemoved }: ApprovalCardPr
       <h3>{card.title}</h3>
       <p>{card.detail}</p>
       {card.choices && <ul>{card.choices.map((choice, index) => <li key={index}>{choice}</li>)}</ul>}
-      <button type="button" disabled={busy} onClick={() => void approve()}>
-        Approve {card.title}
+      <button type="button" disabled={busy} onClick={() => {
+        if (card.kind === "action_set" && confirmShow) confirmShow(approve);
+        else void approve();
+      }}>
+        {card.kind === "action_set" ? "Show buttons" : "Approve " + card.title}
       </button>
       {error && <p role="alert">{error}</p>}
     </article>

@@ -131,6 +131,45 @@ def test_model_selection_steer_transcript_and_manual_trigger(game):
     assert [m for _, m in game.claude.calls] == ["opus"]
 
 
+@pytest.mark.parametrize("route", ["approve", "show"])
+def test_buttons_preserve_new_picks_until_confirmed(game, route):
+    client = game.client
+    client.post(game.base + "/players", json={"label": "Child B"}).raise_for_status()
+    a, b = [{"X-Dnd-Token": pair_child(client.app, client, seat)} for seat in ("p1", "p2")]
+    game.play()
+    wanted = game.offer(card("action_set", "Float?", choices=["Swim", "Fly"]))
+    url = game.base + "/action-sets"
+    question = {"prompt": "Cross?", "choices": ["Jump", "Climb"]}
+    shown = client.post(url, json=question).json()["id"]
+    client.post(
+        "/api/child/pick", headers=a, json={"action_set_id": shown, "choice_index": 0}
+    ).raise_for_status()
+
+    def write(**seen):
+        if route == "approve":
+            return game.approve(wanted, json={"for_seat": "p2", **seen})
+        return client.post(url, json={**question, "for_seat": "p2", **seen})
+
+    before = read_events(client.app, game.cid, game.sid)
+    assert game.approve(wanted, json={"for_seat": "p3"}).status_code == 404
+    assert write(seen_picks=0).status_code == 422
+    assert write(seen_action_set_id=shown).status_code == 422
+    for seen_id, count in [(shown, 0), (None, 1)]:
+        refused = write(seen_action_set_id=seen_id, seen_picks=count)
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "picks_changed"
+    assert client.get("/api/child/view", headers=a).json()["action_set"]["my_pick"] == 0
+    assert "Float?" not in client.get("/api/child/view", headers=b).text
+    assert game.visible()[0]["id"] == wanted
+    assert read_events(client.app, game.cid, game.sid) == before
+    write(seen_action_set_id=shown, seen_picks=1).raise_for_status()
+    assert client.get("/api/child/view", headers=a).json()["action_set"] is None
+    child_set = client.get("/api/child/view", headers=b).json()["action_set"]
+    assert child_set["prompt"] == ("Float?" if route == "approve" else "Cross?")
+    if route == "approve":
+        assert game.visible() == []
+
+
 def test_scene_and_actions_only_reach_child_after_parent_approval(game):
     game.play()
     child = {"X-Dnd-Token": pair_child(game.client.app, game.client, "p1")}

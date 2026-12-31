@@ -3,18 +3,31 @@
 // Showing a new set replaces the buttons on screen.
 
 import { useEffect, useState } from "react";
-import type { FormEvent, JSX } from "react";
+import type { JSX } from "react";
 
 import { ApiError } from "../../shared/api";
 import type { ApiClient } from "../../shared/api";
 import { PLAY_LIMITS } from "../../shared/types";
 import type { Player } from "../../shared/types";
 
-export interface ActionSetEditorProps {
+export interface SeenButtons {
+  seen_action_set_id: string | null;
+  seen_picks: number;
+}
+export type ShowButtons = (seen: SeenButtons) => Promise<void>;
+export type ConfirmShow = (show: ShowButtons) => void;
+
+export interface AskBoxProps {
   api: ApiClient;
   sessionId: string;
   players: Player[];
   currentSeat?: string;
+  inEncounter: boolean;
+  confirmShow: ConfirmShow;
+  forSeat: string;
+  selectSeat: (seat: string | null) => void;
+  followsTurn: boolean;
+  recent: { prompt: string; choices: string[] }[];
   // Whether buttons are on screen now (a new set replaces them).
   replacing: boolean;
   onChanged: () => void;
@@ -26,14 +39,13 @@ export function seatName(player: Player): string {
   return player.name !== null ? `${player.label} (${player.name})` : player.label;
 }
 
-export function ActionSetEditor(props: ActionSetEditorProps): JSX.Element {
+export function AskBox(props: AskBoxProps): JSX.Element {
   const { api, sessionId, players, replacing, onChanged } = props;
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState("What do you do?");
   const [choices, setChoices] = useState<string[]>([...EMPTY_CHOICES]);
-  const [seatOverride, setSeatOverride] = useState<string | null>(null);
-  const forSeat = seatOverride ?? props.currentSeat ?? "";
+  const { forSeat, selectSeat } = props;
   const [quick, setQuick] = useState(false);
-  useEffect(() => { setSeatOverride(null); }, [props.currentSeat]);
+  useEffect(() => { setQuick(false); }, [props.inEncounter]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -44,28 +56,36 @@ export function ActionSetEditor(props: ActionSetEditorProps): JSX.Element {
     setChoices((current) => current.map((c, i) => (i === index ? value : c)));
   }
 
-  async function submit(e: FormEvent): Promise<void> {
-    e.preventDefault();
+  function ask(question: string, options: string[]): void {
+    if (!question.trim()) {
+      setError("Enter a question first.");
+      return;
+    }
+    props.confirmShow(seen => submit(question.trim(), options, seen));
+  }
+
+  async function submit(question: string, options: string[], seen: SeenButtons): Promise<void> {
     setError(null);
     setBusy(true);
     try {
       const body: { prompt: string; choices: string[]; for_seat?: string; quick?: boolean } = {
-        prompt,
-        choices: filled,
+        prompt: question,
+        choices: options,
       };
-      if (quick) body.quick = true;
+      if (quick && props.inEncounter) body.quick = true;
       if (forSeat !== "") body.for_seat = forSeat;
       await api.post<{ id: string; version: number }>(
         `/api/sessions/${sessionId}/action-sets`,
-        body,
+        { ...body, ...seen },
       );
-      setPrompt("");
+      setPrompt("What do you do?");
       setChoices([...EMPTY_CHOICES]);
-      setSeatOverride(null);
+      selectSeat(null);
       setQuick(false);
       onChanged();
     } catch (err) {
-      setError(err instanceof ApiError || err instanceof Error ? err.message : "could not show");
+      if (err instanceof ApiError && err.code === "picks_changed") throw err;
+      setError(err instanceof Error ? err.message : "could not show");
     } finally {
       setBusy(false);
     }
@@ -76,8 +96,14 @@ export function ActionSetEditor(props: ActionSetEditorProps): JSX.Element {
       data-testid="action-set-editor"
       style={{ border: "1px solid #ccc", borderRadius: 8, padding: 12, marginBottom: 12 }}
     >
-      <h2 style={{ fontSize: 20, marginTop: 0 }}>Action buttons</h2>
-      <form onSubmit={(e) => void submit(e)}>
+      <h2 style={{ fontSize: 20, marginTop: 0 }}>Ask the children</h2>
+      <button type="button" disabled={busy} onClick={() =>
+        ask(prompt === "What do you do?" ? "Yes or no?" : prompt, ["Yes", "No"])}>Yes / No</button>
+      {props.recent.map((item, i) =>
+        <button key={i} type="button" disabled={busy} onClick={() => ask(item.prompt, item.choices)}>
+          Again: {item.prompt}
+        </button>)}
+      <form onSubmit={(e) => { e.preventDefault(); ask(prompt, filled); }}>
         <div style={{ marginBottom: 8 }}>
           <label htmlFor="action-prompt">Question</label>{" "}
           <input
@@ -109,7 +135,7 @@ export function ActionSetEditor(props: ActionSetEditorProps): JSX.Element {
             id="action-for-seat"
             data-testid="action-for-seat"
             value={forSeat}
-            onChange={(e) => setSeatOverride(e.target.value)}
+            onChange={(e) => selectSeat(e.target.value)}
           >
             <option value="">Everyone</option>
             {players.map((player) => (
@@ -118,9 +144,10 @@ export function ActionSetEditor(props: ActionSetEditorProps): JSX.Element {
               </option>
             ))}
           </select>
+          {props.currentSeat && props.followsTurn && <small> Follows the current turn</small>}
         </div>
-        <label><input type="checkbox" checked={quick}
-          onChange={(e) => setQuick(e.target.checked)} /> Quick action</label>{" "}
+        {props.inEncounter && <label><input type="checkbox" checked={quick}
+          onChange={(e) => setQuick(e.target.checked)} /> Does not use the turn</label>}{" "}
         <button type="submit" data-testid="show-action-set" disabled={busy || !ready}>
           {replacing ? "Show (replaces the buttons on screen)" : "Show buttons"}
         </button>

@@ -43,6 +43,7 @@ from dnd.api.sessions import SessionId, open_session_key
 from dnd.core.errors import (
     ActionSetNotCurrentError,
     ActionSetNotForSeatError,
+    AppError,
     CastMemberNotFoundError,
     CastNameTakenError,
     ChildSeatGoneError,
@@ -98,14 +99,30 @@ class StateBody(BaseModel):
     detail: DetailField | None = None
 
 
-class ActionSetBody(BaseModel):
+class ShowOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    for_seat: StrictStr | None = None
+    seen_action_set_id: StrictStr | None = None
+    seen_picks: Annotated[StrictInt, Field(ge=0)] | None = None
+
+    def check(self, state: GameState) -> None:
+        fields = self.model_fields_set & {"seen_action_set_id", "seen_picks"}
+        if not fields:
+            return
+        if len(fields) != 2 or self.seen_picks is None:
+            raise InvalidRequestError("Send both seen_action_set_id and seen_picks")
+        shown = state.action_set or {}
+        changed = shown.get("id") != self.seen_action_set_id
+        if changed or len(shown.get("picks", {})) > self.seen_picks:
+            raise AppError("The buttons or picks changed.", code="picks_changed", status=409)
+
+
+class ActionSetBody(ShowOptions):
     prompt: Annotated[StrictStr, Field(max_length=MAX_PROMPT_LENGTH)]
     choices: Annotated[
         list[ChoiceField], Field(min_length=MIN_ACTION_CHOICES, max_length=MAX_ACTION_CHOICES)
     ]
-    for_seat: StrictStr | None = None
     quick: StrictBool = False
 
 
@@ -208,8 +225,14 @@ def clean_action_set(body: ActionSetBody) -> dict[str, Any]:
     return data
 
 
-def decide_show(state: GameState, data: dict[str, Any]) -> Sequence[tuple[str, object]]:
+def decide_show(
+    state: GameState, data: dict[str, Any], options: ShowOptions | None = None
+) -> Sequence[tuple[str, object]]:
     require_playing(state)
+    if options:
+        options.check(state)
+        if options.for_seat is not None:
+            data = {**data, "for_seat": validate_seat(options.for_seat)}
     seat = data.get("for_seat")
     if seat is not None and find_player(state, seat) is None:
         raise SeatNotFoundError(f"no player sits in seat {seat}")
@@ -307,7 +330,7 @@ async def post_action_set(
 ) -> dict[str, Any]:
     data = clean_action_set(body)
     cid, sid = await asyncio.to_thread(open_session_key, engine, session_id)
-    events = await engine.transact(cid, sid, lambda state: decide_show(state, data))
+    events = await engine.transact(cid, sid, lambda state: decide_show(state, data, body))
     shown = events[-1]
     return {"id": action_set_id(shown.seq), "version": shown.seq}
 
@@ -363,11 +386,15 @@ async def post_suggest_now(
 
 @router.post("/{sid}/suggestions/{card_id}/approve")
 async def approve_suggestion(
-    session_id: SessionId, card_id: str, engine: EngineDep, request: Request
+    session_id: SessionId,
+    card_id: str,
+    engine: EngineDep,
+    request: Request,
+    body: ShowOptions | None = None,
 ) -> dict[str, int]:
     wanted = validate_suggestion_id(card_id)
     key = await asyncio.to_thread(open_session_key, engine, session_id)
-    return {"version": await request.app.state.suggester.approve(key, wanted)}
+    return {"version": await request.app.state.suggester.approve(key, wanted, body)}
 
 
 __all__ = [

@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from dnd.ai.prompts import SUGGESTION_SCHEMA, suggestion_prompt
 from dnd.ai.providers import TextProvider
-from dnd.api.play import ActionSetBody, clean_action_set, decide_show, decide_state
+from dnd.api.play import ActionSetBody, ShowOptions, clean_action_set, decide_show, decide_state
 from dnd.api.players import decide_set_character
 from dnd.audio.pipeline import AudioPipeline
 from dnd.config import SUGGESTION_TTL_S
@@ -265,7 +265,7 @@ class Suggester:
         if self.job:
             await asyncio.gather(self.job, return_exceptions=True)
 
-    async def approve(self, key: Key, wanted: str) -> int:
+    async def approve(self, key: Key, wanted: str, options: ShowOptions | None = None) -> int:
         async with self.lock:
             if key == self.key and wanted in self.expired:
                 raise AppError("Suggestion expired", code="suggestion_expired", status=410)
@@ -288,7 +288,9 @@ class Suggester:
                         state, seat=card["seat"], character_name=title, saved=saved
                     )
                 elif kind == "action_set":
-                    changes = decide_show(state, {"prompt": title, "choices": card["choices"]})
+                    changes = decide_show(
+                        state, {"prompt": title, "choices": card["choices"]}, options
+                    )
                 elif kind in ("scene", "activity"):
                     changes = decide_state(state, f"{kind}_set", {"title": title, "detail": detail})
                 else:

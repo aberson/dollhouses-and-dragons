@@ -501,6 +501,85 @@ describe("Play page", () => {
     }
   });
 
+  it.each(["typed", "preset", "again", "idea"])("protects existing picks on the %s path", async path => {
+    const view = playingView({
+      id: "act-1", prompt: "Cross?", choices: ["Jump", "Climb"], picks: { p2: 0 }, for_seat: null,
+    });
+    view.suggestions = [{ id: "sug-1", kind: "action_set", title: "Float?", detail: "",
+      choices: ["Swim", "Fly"], expires_at: "2099-01-01T00:00:00Z" }];
+    const actions = "/api/sessions/session-001/action-sets";
+    const approve = "/api/sessions/session-001/suggestions/sug-1/approve";
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, view),
+      ["POST " + actions]: () => json(201, { id: "act-2", version: 2 }),
+      ["POST " + approve]: () => json(200, { version: 2 }),
+    }));
+    render(<ParentApp />);
+    const editor = within(await screen.findByTestId("action-set-editor"));
+    expect(editor.queryByRole("checkbox")).toBeNull();
+    await userEvent.type(editor.getByLabelText("Choice 1"), "Hop");
+    await userEvent.type(editor.getByLabelText("Choice 2"), "Hum");
+    await userEvent.selectOptions(editor.getByLabelText("For"), "p2");
+    const show = path === "typed" ? editor.getByTestId("show-action-set")
+      : path === "preset" ? editor.getByText("Yes / No")
+      : path === "again" ? editor.getByText("Again: Cross?")
+      : within(screen.getByRole("article", { name: "Float?" })).getByText("Show buttons");
+    await userEvent.click(show);
+    const dialog = within(screen.getByRole("alertdialog"));
+    expect(dialog.getByText(/Child B already picked/)).toBeTruthy();
+    expect(calls.filter(c => c.method === "POST")).toHaveLength(0);
+    await userEvent.click(dialog.getByText("Keep the current buttons"));
+    expect(editor.getByLabelText<HTMLInputElement>("Choice 1").value).toBe("Hop");
+    await userEvent.click(show);
+    await userEvent.click(screen.getByText("Replace anyway"));
+    if (path === "idea") expect(bodies(calls, "POST", approve)).toEqual([{ seen_action_set_id: "act-1", seen_picks: 1, for_seat: "p2" }]);
+    else {
+      const expected = path === "typed" ? { prompt: "What do you do?", choices: ["Hop", "Hum"] }
+        : path === "preset" ? { prompt: "Yes or no?", choices: ["Yes", "No"] }
+        : { prompt: "Cross?", choices: ["Jump", "Climb"] };
+      expect(bodies(calls, "POST", actions)).toEqual([{ ...expected, seen_action_set_id: "act-1", seen_picks: 1, for_seat: "p2" }]);
+    }
+  });
+
+  it("confirms again when a pick arrives before the server writes", async () => {
+    const view = playingView({
+      id: "act-1", prompt: "Go?", choices: ["Hop", "Hum"], for_seat: null, picks: {},
+    });
+    const actions = "/api/sessions/session-001/action-sets";
+    const calls = fakeServer(signedInRoutes({
+      "GET /api/sessions/current": () => json(200, view),
+      ["POST " + actions]: () => {
+        if (!Object.keys(view.state.action_set!.picks).length) {
+          view.state.action_set!.picks = { p1: 0 };
+          return apiError(409, "picks_changed");
+        }
+        return json(201, { id: "act-2", version: 2 });
+      },
+    }));
+    render(<ParentApp />);
+    await userEvent.click(await screen.findByText("Yes / No"));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    expect(dialog.getByText(/Child A already picked/)).toBeTruthy();
+    expect(screen.queryByTestId("action-set-error")).toBeNull();
+    await userEvent.click(dialog.getByText("Replace anyway"));
+    expect(bodies(calls, "POST", actions)).toEqual([
+      { seen_action_set_id: "act-1", seen_picks: 0, prompt: "Yes or no?", choices: ["Yes", "No"] },
+      { seen_action_set_id: "act-1", seen_picks: 1, prompt: "Yes or no?", choices: ["Yes", "No"] },
+    ]);
+  });
+
+  it("refuses an empty question", async () => {
+    const calls = fakeServer(signedInRoutes({ "GET /api/sessions/current": () => json(200, playingView()) }));
+    render(<ParentApp />);
+    const editor = within(await screen.findByTestId("action-set-editor"));
+    await userEvent.clear(editor.getByLabelText("Question"));
+    await userEvent.type(editor.getByLabelText("Choice 1"), "Hum");
+    await userEvent.type(editor.getByLabelText("Choice 2"), "Hop");
+    await userEvent.click(editor.getByTestId("show-action-set"));
+    expect(editor.getByRole("alert").textContent).toBe("Enter a question first.");
+    expect(calls.filter(c => c.method === "POST")).toHaveLength(0);
+  });
+
   it("keeps the microphone off when listening was not enabled for this session", async () => {
     const view = playingView();
     view.session.options.whisper = false;
@@ -641,6 +720,7 @@ describe("Play page", () => {
     render(<ParentApp />);
     expect((await screen.findByTestId("no-action-set")).textContent).toBe("No buttons on screen.");
     const show = screen.getByTestId("show-action-set") as HTMLButtonElement;
+    await user.clear(screen.getByTestId("action-prompt-input"));
     await user.type(screen.getByTestId("action-prompt-input"), "Which way?");
     await user.type(screen.getByTestId("action-choice-0"), "Left");
     expect(show.disabled).toBe(true); // two choices are needed
@@ -687,8 +767,8 @@ describe("Play page", () => {
     expect(screen.getByTestId("pick-p2")).toBeTruthy();
 
     expect(bodies(calls, "POST", "/api/sessions/session-001/action-sets")).toEqual([
-      { prompt: "Which way?", choices: ["Left", "Up the tree"] },
-      { prompt: "", choices: ["Hop", "Skip"], for_seat: "p2" },
+      { seen_action_set_id: null, seen_picks: 0, prompt: "Which way?", choices: ["Left", "Up the tree"] },
+      { seen_action_set_id: null, seen_picks: 0, prompt: "What do you do?", choices: ["Hop", "Skip"], for_seat: "p2" },
     ]);
     expect(bodies(calls, "POST", "/api/sessions/session-001/action-sets/act-21/resolve")).toEqual([
       { outcome: "Up the tree, and they see the sea" },
@@ -729,7 +809,8 @@ describe("Play page", () => {
     );
     const user = userEvent.setup();
     render(<ParentApp />);
-    await user.type(await screen.findByTestId("action-prompt-input"), "Which way?");
+    await user.clear(await screen.findByTestId("action-prompt-input"));
+    await user.type(screen.getByTestId("action-prompt-input"), "Which way?");
     failing = true;
     act(() => {
       sockets[0]!.triggerOpen();
@@ -933,10 +1014,10 @@ it("builds an ordered encounter, targets the current seat, and returns to free p
   await waitFor(() => expect(target.value).toBe("p2"));
   await userEvent.type(screen.getByTestId("action-choice-0"), "Hum");
   await userEvent.type(screen.getByTestId("action-choice-1"), "Hop");
-  await userEvent.click(screen.getByRole("checkbox", { name: "Quick action" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Does not use the turn" }));
   await userEvent.click(screen.getByTestId("show-action-set"));
   expect(bodies(calls, "POST", actions)).toEqual([
-    { prompt: "", choices: ["Hum", "Hop"], for_seat: "p2", quick: true },
+    { seen_action_set_id: null, seen_picks: 0, prompt: "What do you do?", choices: ["Hum", "Hop"], for_seat: "p2", quick: true },
   ]);
   await userEvent.click(button("Next turn"));
   await waitFor(() => expect(target.value).toBe("p1"));
@@ -947,7 +1028,7 @@ it("builds an ordered encounter, targets the current seat, and returns to free p
   await userEvent.type(screen.getByTestId("action-choice-0"), "Sing");
   await userEvent.type(screen.getByTestId("action-choice-1"), "Spin");
   await userEvent.click(screen.getByTestId("show-action-set"));
-  expect(bodies(calls, "POST", actions)[1]).toEqual({ prompt: "", choices: ["Sing", "Spin"] });
+  expect(bodies(calls, "POST", actions)[1]).toEqual({ seen_action_set_id: null, seen_picks: 0, prompt: "What do you do?", choices: ["Sing", "Spin"] });
   await userEvent.click(button("End encounter"));
   expect(await within(panel).findByRole("button", { name: "Start encounter" })).toBeTruthy();
   expect(bodies(calls, "POST", url)).toEqual([
@@ -958,8 +1039,8 @@ it("builds an ordered encounter, targets the current seat, and returns to free p
 });
 
 it.each([
-  { target: "", expected: { prompt: "", choices: ["Hum", "Hop"] } },
-  { target: "p2", expected: { prompt: "", choices: ["Hum", "Hop"], for_seat: "p2" } },
+  { target: "", expected: { prompt: "What do you do?", choices: ["Hum", "Hop"] } },
+  { target: "p2", expected: { prompt: "What do you do?", choices: ["Hum", "Hop"], for_seat: "p2" } },
 ])("submits the parent's selected target '$target' during p1's turn", async ({ target, expected }) => {
   const view = makeView({ whisper: false }, [
     player("p1", "Child A", "Vemlin"), player("p2", "Child B", "Nuvrel"),
@@ -978,7 +1059,7 @@ it.each([
   await userEvent.type(screen.getByTestId("action-choice-0"), "Hum");
   await userEvent.type(screen.getByTestId("action-choice-1"), "Hop");
   await userEvent.click(screen.getByTestId("show-action-set"));
-  expect(bodies(calls, "POST", actions)).toEqual([expected]);
+  expect(bodies(calls, "POST", actions)).toEqual([{ ...expected, seen_action_set_id: null, seen_picks: 0 }]);
 });
 
 it.each(["lobby", "playing"] as const)("prepares and reviews shelf pictures while %s", async (status) => {
